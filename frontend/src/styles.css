@@ -284,6 +284,8 @@ td strong { color: #34435b; font-weight: 600; }
 .mobile-menu, .mobile-close, .mobile-scrim { display: none; }
 
 .landing-page { min-height: 100vh; overflow: hidden; color: #17243b; background: #fff; }
+.landing-api-notice { padding: 11px max(5.2vw, calc((100vw - 1200px) / 2)); color: #805c16; background: #fff7df; font-size: 12px; line-height: 1.6; }
+.landing-api-notice code { padding: 1px 4px; border-radius: 3px; background: #f3e8c6; font-size: 11px; }
 .landing-nav { position: sticky; top: 0; z-index: 8; height: 75px; padding: 0 max(5.2vw, calc((100vw - 1200px) / 2)); display: flex; align-items: center; justify-content: space-between; gap: 25px; background: #ffffffef; border-bottom: 1px solid #eef0f3; backdrop-filter: blur(14px); }
 .landing-brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
 .landing-brand .brand-mark { width: 37px; height: 37px; flex-basis: 37px; }

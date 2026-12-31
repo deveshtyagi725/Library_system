@@ -75,12 +75,19 @@ function StudentAvatar({ student, large = false }: { student: Pick<User, "name" 
 }
 
 async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!apiBaseUrl && !import.meta.env.DEV) {
+    throw new Error("The library API is not configured. Set VITE_API_BASE_URL in Vercel and redeploy.");
+  }
   const token = localStorage.getItem(tokenKey);
   const response = await fetch(`${apiBaseUrl}/api${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
   });
-  const data = await response.json().catch(() => ({}));
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    throw new Error("The library API did not return JSON. Check VITE_API_BASE_URL and backend deployment.");
+  }
+  const data = await response.json();
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -162,14 +169,25 @@ function App() {
 
 function PublicLanding({ onLogin }: { onLogin: (role: "admin" | "student") => void }) {
   const [libraryName, setLibraryName] = useState("Balaji Library");
+  const [apiNotice, setApiNotice] = useState("");
   const [packages, setPackages] = useState([
     { name: "Balaji Library", price: 450, seatType: "Shared / Flexible" },
     { name: "Fixed Seat", price: 500, seatType: "Permanently assigned" },
   ]);
   useEffect(() => {
     api<{ libraryName: string; packages: typeof packages }>("/public")
-      .then((data) => { setLibraryName(data.libraryName); setPackages(data.packages); })
-      .catch(() => undefined);
+      .then((data) => {
+        if (typeof data.libraryName === "string" && data.libraryName.trim()) setLibraryName(data.libraryName);
+        if (Array.isArray(data.packages)) {
+          const validPackages = data.packages.filter((pkg) =>
+            pkg
+            && typeof pkg.name === "string"
+            && typeof pkg.price === "number"
+            && typeof pkg.seatType === "string");
+          if (validPackages.length) setPackages(validPackages);
+        }
+      })
+      .catch(() => setApiNotice("Library service is unavailable. Live membership details and sign-in require the deployed backend API."));
   }, []);
   return <div className="landing-page">
     <header className="landing-nav">
@@ -177,6 +195,7 @@ function PublicLanding({ onLogin }: { onLogin: (role: "admin" | "student") => vo
       <nav className="landing-links"><a href="#about">Why Balaji</a><a href="#membership">Membership</a><a href="#features">Features</a></nav>
       <div className="landing-login-group"><button className="btn btn-secondary landing-admin-login" onClick={() => onLogin("admin")}>Admin login</button><button className="btn btn-primary landing-login" onClick={() => onLogin("student")}>Student login <ArrowRight size={16} /></button></div>
     </header>
+    {apiNotice && <div className="landing-api-notice" role="status">{apiNotice} Set <code>VITE_API_BASE_URL</code> in Vercel to your backend HTTPS origin, then redeploy.</div>}
     <main>
       <section className="landing-hero" id="home">
         <div className="hero-copy">
