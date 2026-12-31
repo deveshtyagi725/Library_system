@@ -28,6 +28,20 @@ package.json           Shared development and build scripts
 
 For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built root `dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
 
+## Deploy the backend to Render
+
+The root `render.yaml` is a Render Blueprint for the Express API. In Render, choose **New → Blueprint**, connect this repository, and apply the Blueprint. It installs with `npm ci`, starts with `npm start`, and checks `/api/health`. Node is pinned through `.node-version`.
+
+Provide these values when Render requests them:
+
+- `MONGODB_URI`: production MongoDB connection string. Confirm MongoDB Atlas permits connections from the Render service.
+- `CLIENT_ORIGIN`: exact HTTPS origin of the Vercel frontend, for example `https://your-project.vercel.app` (no trailing slash).
+- `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD`: one-time credentials for seeding the first admin. Once the first admin is created, remove both from Render and redeploy.
+
+Render generates `JWT_SECRET` for the Blueprint. Do not copy any `.env` values into source control. Optional WhatsApp and SMTP environment variables can be added in Render if those providers are configured. After the first successful deployment, copy the Render service URL (for example `https://balaji-library-api.onrender.com`) into Vercel as `VITE_API_BASE_URL` and redeploy the frontend. The frontend variable is public and must contain only the backend origin.
+
+The API runs scheduled fee checks inside the web service process. A plan that sleeps while idle cannot guarantee scheduled reminder timing; use an always-on service plan if automatic reminders must run reliably.
+
 ## Deploy the frontend to Vercel
 
 The React/Vite frontend can deploy to Vercel independently from the Express API. Import the repository with the **repository root** as the Vercel project root; `vercel.json` selects the Vite build and root `dist` output and includes an SPA fallback for client-side routes.
