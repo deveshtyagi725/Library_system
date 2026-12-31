@@ -26,11 +26,11 @@ package.json           Shared development and build scripts
 4. Start the API and UI with `npm run dev`.
 5. Open `http://localhost:5173` and choose Admin Login. The initial admin can create additional admin and student accounts from the dashboard.
 
-For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built `frontend/dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
+For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built root `dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
 
 ## Deploy the frontend to Vercel
 
-The React/Vite frontend can deploy to Vercel independently from the Express API. Import the repository with the **repository root** as the Vercel project root; `vercel.json` selects the Vite build and `frontend/dist` output and includes an SPA fallback for client-side routes.
+The React/Vite frontend can deploy to Vercel independently from the Express API. Import the repository with the **repository root** as the Vercel project root; `vercel.json` selects the Vite build and root `dist` output and includes an SPA fallback for client-side routes.
 
 1. Deploy the Express backend separately to a Node.js host and make its HTTPS origin reachable.
 2. In Vercel project settings, add `VITE_API_BASE_URL` with only the backend origin, for example `https://api.example.com` (no trailing slash or `/api`).
