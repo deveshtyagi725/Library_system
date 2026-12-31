@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently \"npm:server:dev\" \"npm:client:dev\"",
-    "server:dev": "node --watch server/index.js",
-    "client:dev": "vite",
-    "build": "tsc -b && vite build",
-    "test": "node --test server/*.test.js",
-    "start": "node server/index.js"
+    "server:dev": "node --watch backend/index.js",
+    "client:dev": "vite --config frontend/vite.config.ts",
+    "build": "tsc -b frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
+    "test": "node --test backend/*.test.js",
+    "start": "node backend/index.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

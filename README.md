@@ -2,6 +2,22 @@
 
 A role-protected library management web app built with React, TypeScript, Express, and MongoDB.
 
+## Project structure
+
+```text
+frontend/
+  index.html
+  src/                 React UI and styles
+  tsconfig.json
+  vite.config.ts
+backend/
+  index.js             Express API and MongoDB models
+  reminder-*.js        Reminder delivery and scheduling
+  *.test.js            Backend tests
+.env.example           Local/server environment template
+package.json           Shared development and build scripts
+```
+
 ## Run locally
 
 1. Install Node.js 20+ and MongoDB.
@@ -10,7 +26,7 @@ A role-protected library management web app built with React, TypeScript, Expres
 4. Start the API and UI with `npm run dev`.
 5. Open `http://localhost:5173` and choose Admin Login. The initial admin can create additional admin and student accounts from the dashboard.
 
-For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built `dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
+For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built `frontend/dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
 
 ## Included workflows
 
