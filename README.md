@@ -1,0 +1,39 @@
+# Balaji Library
+
+A role-protected library management web app built with React, TypeScript, Express, and MongoDB.
+
+## Run locally
+
+1. Install Node.js 20+ and MongoDB.
+2. Copy `.env.example` to `.env`. Set a long, unique `JWT_SECRET` and `MONGODB_URI`. To seed the first admin, set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in this private file. The server hashes the password and creates the admin only when no admin exists. Remove the two initial-admin values after the account is created; keep `.env` private (it is ignored by Git).
+3. Install dependencies with `npm install`.
+4. Start the API and UI with `npm run dev`.
+5. Open `http://localhost:5173` and choose Admin Login. The initial admin can create additional admin and student accounts from the dashboard.
+
+For production, build the client with `npm run build`, set the environment values in the deployment platform, and run `npm start`. The API listens on port 4000 by default; serve the built `dist` directory through a web server/reverse proxy and restrict `CLIENT_ORIGIN` to the actual site origin. Use HTTPS, managed MongoDB backups, and rotate secrets before production.
+
+## Included workflows
+
+- One-time environment-seeded Super Admin account, JWT sessions, bcrypt password hashing, and server-side role checks.
+- Admin-managed student and administrator accounts; student self-registration is not available.
+- Membership package rates, settings, student records, seat assignment display, reservations, and seat capacity.
+- Monthly fee records, idempotent monthly fee generation, partial/full payment recording, payment ledger, and downloadable receipt text.
+- Student-only self profile editing, private dashboard, membership fee history, and announcements.
+- Optional automatic fee reminders by Meta WhatsApp Business template and SMTP email. Admins can choose a date-based cycle that sends on the selected date and every three days afterward, at most three times per unpaid fee/channel, stopping when paid. If no cycle date is set, the built-in due-date schedule remains available.
+- Dashboard stats sourced from MongoDB, collection chart, payment-date filtering, CSV exports, and responsive navigation.
+- Public library welcome page with membership packages and a member-login entry point.
+
+The shared/flexible package is named **Balaji Library**, per the name supplied during setup; its price and displayed name can be changed in Settings. Payment is never marked paid without a recorded payment transaction.
+
+## Automatic fee reminder setup
+
+Automatic reminders are opt-in under Admin → Settings. Select a cycle start date to send on that date and then every three days, for up to three successful reminders per unpaid fee and channel. Payments stop future reminders for that fee. The cycle remains active for future monthly fees until the admin clears or changes its start date. If the server is offline on a scheduled date, the next run catches up. With no selected date, the built-in schedule sends three days before and on the due date, then weekly while overdue. The separate **Send reminder now** action sends a new email/WhatsApp reminder and in-app notice on every click, independent of the cycle limit, to currently due unpaid/partial fees. Each click has a unique idempotency key so a retry of the same request cannot create duplicate sends. Failed scheduled sends can retry after 12 hours.
+
+WhatsApp recipients are selected from active student records in MongoDB; numbers are normalized to international digits at send time. An admin must confirm that a student's valid WhatsApp reminder consent is on file in the student edit form before WhatsApp sends are allowed. The consent defaults to off and is not added as a required registration field. Delivery attempts are stored per fee and channel with `pending`, `sent`, or `failed` status and Meta error details. Admin → **Reminder deliveries** shows the latest attempts. `sent` means the provider accepted the request; it does not represent a delivery receipt. Test sender numbers may only message verified test recipients; that allowlist is not a production contact list.
+
+Admins can edit email subject/body and the WhatsApp draft, approved template name, and language in Settings. Supported placeholders are `{{name}}`, `{{studentId}}`, `{{period}}`, `{{amount}}`, `{{balance}}`, `{{dueDate}}`, and `{{libraryName}}`. For WhatsApp, the draft text must match an approved Meta utility template. The app supplies placeholder values in the order they appear in the draft; the approved Meta template's numbered placeholders (`{{1}}`, `{{2}}`, etc.) must use the same order. Meta controls the actual WhatsApp message wording. For production, use the registered business phone-number ID and valid opt-in consent; never treat the test sender allowlist as the student contact list. Configure credentials only in the private `.env` file (never in the frontend):
+
+- WhatsApp Business Cloud API: `META_WA_ACCESS_TOKEN`, `META_WA_PHONE_NUMBER_ID`, and `META_WA_TEMPLATE_NAME`; optionally set `META_WA_TEMPLATE_LANGUAGE`, `META_WA_API_VERSION`, and `META_WA_DEFAULT_COUNTRY_CODE`. Create and get approval for a utility template with four body parameters, for example: `Hello {{1}}, reminder for your {{2}} Balaji Library fee of INR {{3}}. Due date: {{4}}. If you have already paid, please ignore this message.` Configure the exact approved template name and language.
+- Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and `MAIL_FROM`; set both `SMTP_USER` and `SMTP_PASSWORD` when the mail server requires authentication.
+
+Restart the API after changing `.env`, then enable the reminder channels in Settings. The status there indicates whether required environment values are present; it does not verify provider credentials or guarantee delivery. Keep the API process running for scheduled reminders.
