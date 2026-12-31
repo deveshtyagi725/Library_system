@@ -46,6 +46,7 @@ const money = (value = 0) => new Intl.NumberFormat("en-IN", { style: "currency",
 const date = (value?: string) => value ? new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "—";
 const localDateInput = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const tokenKey = "balaji-library-token";
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
 const packageSeatType = (pkg?: SettingsData["packages"][number]): "flexible" | "fixed" =>
   pkg && (pkg.seatType.toLowerCase().includes("flexible") || pkg.seatType.toLowerCase().includes("shared")) ? "flexible" : "fixed";
 
@@ -75,7 +76,7 @@ function StudentAvatar({ student, large = false }: { student: Pick<User, "name" 
 
 async function api<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem(tokenKey);
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${apiBaseUrl}/api${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
   });
