@@ -60,7 +60,7 @@ The React/Vite frontend can deploy to Vercel independently from the Express API.
 - Membership package rates, settings, student records, seat assignment display, reservations, and seat capacity.
 - Monthly fee records, idempotent monthly fee generation, partial/full payment recording, payment ledger, and downloadable receipt text.
 - Student read-only profile, private dashboard, membership fee history, and announcements. Students cannot edit account details or passwords.
-- Admins can archive students while retaining fees and payments, remove other admins' sign-in access, delete notices and unused packages, and remove seat reservations. Fees, payment transactions, receipts, and reminder audit history are retained.
+- Admins can permanently delete student accounts and their linked fees, payments, receipts, and reminder attempts; delete individual fee/payment/delivery records and notices; and remove other administrator accounts, unused packages, and unassigned seat reservations. Permanent deletes require confirmation and cannot be undone. Deleting a reminder report row keeps only an internal idempotency marker so scheduled jobs cannot resend that same attempt.
 - Optional automatic fee reminders by Meta WhatsApp Business template and SMTP email. Admins can choose a date-based cycle that sends on the selected date and every three days afterward, at most three times per unpaid fee/channel, stopping when paid. If no cycle date is set, the built-in due-date schedule remains available.
 - Dashboard stats sourced from MongoDB, collection chart, payment-date filtering, CSV exports, and responsive navigation.
 - Public library welcome page with membership packages and a member-login entry point.

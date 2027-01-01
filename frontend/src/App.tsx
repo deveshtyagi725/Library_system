@@ -152,7 +152,7 @@ function App() {
         {page === "Students" && user.role === "admin" && <StudentsPage refresh={refresh} notify={notify} openModal={setModal} changed={changed} />}
         {page === "Seats" && user.role === "admin" && <SeatsPage refresh={refresh} notify={notify} />}
         {page === "Fees & payments" && user.role === "admin" && <FeesPage refresh={refresh} notify={notify} openModal={setModal} />}
-        {page === "Reports" && user.role === "admin" && <ReportsPage refresh={refresh} />}
+        {page === "Reports" && user.role === "admin" && <ReportsPage refresh={refresh} notify={notify} />}
         {page === "Reminder deliveries" && user.role === "admin" && <ReminderDeliveryReportPage />}
         {page === "Announcements" && <AnnouncementsPage user={user} refresh={refresh} notify={notify} />}
         {page === "Administrators" && user.role === "admin" && <AdminsPage refresh={refresh} notify={notify} />}
@@ -303,9 +303,9 @@ function StudentsPage({ refresh, notify, openModal, changed }: any) {
   const filtered = useMemo(() => students.filter((s) => (!status || (status === "active" ? s.membershipActive : !s.membershipActive)) && `${s.name} ${s.studentId} ${s.mobile} ${s.whatsappNumber} ${s.fatherName}`.toLowerCase().includes(query.toLowerCase())), [students, query, status]);
   const addStudent = () => openModal(<StudentForm packages={settings?.packages || []} onClose={() => openModal(null)} onSave={async (payload: any) => { await api("/students", { method: "POST", body: JSON.stringify(payload) }); openModal(null); notify("Student registered and first fee record created."); changed(); load(); }} />);
   const toggle = async (s: User) => { try { await api(`/students/${s.id}`, { method: "PATCH", body: JSON.stringify({ membershipActive: !s.membershipActive }) }); notify(s.membershipActive ? "Membership deactivated." : "Membership reactivated."); load(); } catch (e) { notify((e as Error).message); } };
-  const archive = async (student: User) => {
-    if (!window.confirm(`Archive ${student.name}? Their login and membership will be deactivated. Fee and payment history will be preserved.`)) return;
-    try { await api(`/students/${student.id}`, { method: "DELETE" }); notify("Student archived; financial history preserved."); changed(); load(); }
+  const removeStudent = async (student: User) => {
+    if (!window.confirm(`Permanently delete ${student.name} (${student.studentId}) and all linked fees, payments, receipts, reminder attempts, and private notices? This cannot be undone.`)) return;
+    try { await api(`/students/${student.id}`, { method: "DELETE" }); notify("Student and all linked records permanently deleted."); changed(); load(); }
     catch (e) { notify((e as Error).message); }
   };
   const edit = (student: User) => openModal(<StudentEditForm student={student} packages={settings?.packages || []} onClose={() => openModal(null)} onSave={async (payload: any) => {
@@ -314,7 +314,7 @@ function StudentsPage({ refresh, notify, openModal, changed }: any) {
     if (password) await api(`/students/${student.id}/password`, { method: "PATCH", body: JSON.stringify({ password }) });
     openModal(null); notify("Student details updated."); changed(); load();
   }} />);
-  return <><SectionHeading eyebrow="MEMBER DIRECTORY" title="Students" description="Manage every student detail, membership, and seat assignment." action={<button className="btn btn-primary" onClick={addStudent}><Plus size={17} /> Register student</button>} /><div className="panel directory-panel"><div className="directory-toolbar"><div className="search-field"><Search size={17} /><input placeholder="Search name, mobile, WhatsApp, or ID" value={query} onChange={(e) => setQuery(e.target.value)} /></div><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span className="result-count">{filtered.length} students</span></div>{filtered.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Father’s name</th><th>Mobile</th><th>WhatsApp</th><th>Full address</th><th>Seat number</th><th>Seat type</th><th>Membership package</th><th>Joining date</th><th>Status</th><th /></tr></thead><tbody>{filtered.map((s) => <tr key={s.id}><td><div className="person-cell"><StudentAvatar student={s} /><strong>{s.name}</strong></div></td><td className="mono">{s.studentId}</td><td>{s.fatherName || "—"}</td><td>{s.mobile || "—"}</td><td>{s.whatsappNumber || "—"}</td><td className="address-cell">{s.address || "—"}</td><td>{s.seatNumber || "—"}</td><td><Status value={s.seatType || "flexible"} /></td><td>{s.packageName}<small className="table-sub">{money(s.monthlyFee)} / month</small></td><td>{date(s.membershipStart)}</td><td><Status value={s.membershipActive ? "Active" : "Inactive"} /></td><td><div className="row-actions"><button className="table-action" title="Edit student" onClick={() => edit(s)}><Pencil size={15} /></button><button className="table-action" title="Toggle membership" onClick={() => toggle(s)}><ArrowLeftRight size={16} /></button><button className="table-action delete-action" disabled={!s.active} title={s.active ? "Archive student and preserve financial history" : "Student is already archived"} onClick={() => archive(s)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching students" text="Adjust your search or register a new student." />}</div></>;
+  return <><SectionHeading eyebrow="MEMBER DIRECTORY" title="Students" description="Manage student records, membership, seat assignments, and permanent deletion." action={<button className="btn btn-primary" onClick={addStudent}><Plus size={17} /> Register student</button>} /><div className="panel directory-panel"><div className="directory-toolbar"><div className="search-field"><Search size={17} /><input placeholder="Search name, mobile, WhatsApp, or ID" value={query} onChange={(e) => setQuery(e.target.value)} /></div><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span className="result-count">{filtered.length} students</span></div>{filtered.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Father’s name</th><th>Mobile</th><th>WhatsApp</th><th>Full address</th><th>Seat number</th><th>Seat type</th><th>Membership package</th><th>Joining date</th><th>Status</th><th /></tr></thead><tbody>{filtered.map((s) => <tr key={s.id}><td><div className="person-cell"><StudentAvatar student={s} /><strong>{s.name}</strong></div></td><td className="mono">{s.studentId}</td><td>{s.fatherName || "—"}</td><td>{s.mobile || "—"}</td><td>{s.whatsappNumber || "—"}</td><td className="address-cell">{s.address || "—"}</td><td>{s.seatNumber || "—"}</td><td><Status value={s.seatType || "flexible"} /></td><td>{s.packageName}<small className="table-sub">{money(s.monthlyFee)} / month</small></td><td>{date(s.membershipStart)}</td><td><Status value={s.membershipActive ? "Active" : "Inactive"} /></td><td><div className="row-actions"><button className="table-action" title="Edit student" onClick={() => edit(s)}><Pencil size={15} /></button><button className="table-action" title="Toggle membership" onClick={() => toggle(s)}><ArrowLeftRight size={16} /></button><button className="table-action delete-action" title="Permanently delete student and linked records" aria-label={`Permanently delete ${s.name}`} onClick={() => removeStudent(s)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching students" text="Adjust your search or register a new student." />}</div></>;
 }
 
 function StudentForm({ packages, onClose, onSave }: any) {
@@ -391,6 +391,7 @@ function FeesPage({ refresh, notify, openModal }: any) {
   const load = useCallback(() => Promise.all([api<{ fees: Fee[] }>("/fees"), api<{ payments: Payment[] }>("/payments")]).then(([f, p]) => { setFees(f.fees); setPayments(p.payments); }).catch((e) => notify(e.message)), [notify]);
   useEffect(() => { load(); }, [load, refresh]);
   const pending = fees.filter((f) => f.balance > 0);
+  const visibleFees = tab === "All fee records" ? fees : pending;
   const recordPayment = (fee: Fee) => {
     let close: () => void;
     const finish = async (e: FormEvent<HTMLFormElement>) => {
@@ -401,7 +402,49 @@ function FeesPage({ refresh, notify, openModal }: any) {
     close = () => openModal(null);
     openModal(<><div className="modal-heading"><div><div className="eyebrow">RECEIVE PAYMENT</div><h2>{fee.student?.name || "Student payment"}</h2><p>{fee.period} · Remaining {money(fee.balance)}</p></div><button className="icon-btn" onClick={close}><X size={18} /></button></div><form className="form-stack" onSubmit={finish}><label>Payment amount<input name="amount" type="number" min="1" max={fee.balance} step="0.01" defaultValue={fee.balance} required /></label><label>Payment method<select name="method"><option>Cash</option><option>UPI</option><option>Bank Transfer</option></select></label><label>Transaction ID <span className="muted">(optional)</span><input name="transactionId" /></label><div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={close}>Cancel</button><button className="btn btn-primary"><CreditCard size={16} /> Record payment</button></div></form></>);
   };
-  return <><SectionHeading eyebrow="FINANCE" title="Fees & payments" description="Record verified payments and track outstanding balances." action={<button className="btn btn-secondary" onClick={async () => { try { const r = await api<{ created: number }>("/fees/generate", { method: "POST" }); notify(`${r.created} new monthly fee records created.`); load(); } catch (e) { notify((e as Error).message); } }}><CalendarDays size={17} /> Generate monthly fees</button>} /><div className="metric-grid three-metrics"><Metric label="Outstanding balance" value={money(pending.reduce((n, f) => n + f.balance, 0))} note="Across all open fee records" icon={CircleDollarSign} tone="orange" /><Metric label="Overdue accounts" value={pending.filter((f) => f.status === "overdue").length} note="Past the configured grace period" icon={Clock3} tone="red" /><Metric label="Payments recorded" value={payments.length} note="Recent transactions" icon={Check} tone="green" /></div><div className="panel directory-panel"><div className="tab-row"><button className={tab === "Pending fees" ? "active" : ""} onClick={() => setTab("Pending fees")}>Pending fees <span>{pending.length}</span></button><button className={tab === "Payment history" ? "active" : ""} onClick={() => setTab("Payment history")}>Payment history</button></div>{tab === "Pending fees" ? pending.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Period</th><th>Due date</th><th>Fee</th><th>Paid</th><th>Balance</th><th>Status</th><th /></tr></thead><tbody>{pending.map((f) => <tr key={f._id}><td><strong>{f.student?.name}</strong><small className="table-sub">{f.student?.studentId}</small></td><td>{f.period}</td><td>{date(f.dueDate)}</td><td>{money(f.amount)}</td><td>{money(f.paidAmount)}</td><td><strong>{money(f.balance)}</strong></td><td><Status value={f.status} /></td><td><div className="row-actions"><button className="btn btn-small btn-primary" onClick={() => recordPayment(f)}>Collect</button><button className="table-action" title="Send in-app fee reminder" onClick={async () => { try { await api(`/fees/${f._id}/reminder`, { method: "POST" }); notify("Fee reminder added to the student's notifications."); } catch (e) { notify((e as Error).message); } }}><Bell size={15} /></button></div></td></tr>)}</tbody></table></div> : <Empty title="All fees are settled" text="No outstanding fee balances found." /> : payments.length ? <div className="table-wrap"><table><thead><tr><th>Receipt</th><th>Student</th><th>Period</th><th>Payment date</th><th>Method</th><th>Amount</th><th /></tr></thead><tbody>{payments.map((p) => <tr key={p._id}><td className="mono">{p.receiptNumber}</td><td><strong>{p.student?.name}</strong><small className="table-sub">{p.student?.studentId}</small></td><td>{p.fee?.period || "—"}</td><td>{date(p.paidAt)}</td><td>{p.method}</td><td><strong>{money(p.amount)}</strong></td><td><button className="table-action" title="Print or save receipt as PDF" onClick={() => receipt(p)}><ArrowDownToLine size={16} /></button></td></tr>)}</tbody></table></div> : <Empty title="No payments recorded" text="Confirmed payments will appear here." />}</div></>;
+  const removeFee = async (fee: Fee) => {
+    if (!window.confirm(`Permanently delete the ${fee.period} fee for ${fee.student?.name || "this student"}, along with its payments, receipts, and reminder attempts? This cannot be undone.`)) return;
+    try { await api(`/fees/${fee._id}`, { method: "DELETE" }); notify("Fee and linked records deleted."); load(); }
+    catch (err) { notify((err as Error).message); }
+  };
+  const removePayment = async (payment: Payment) => {
+    if (!window.confirm(`Permanently delete receipt ${payment.receiptNumber} for ${money(payment.amount)}? The fee balance will be recalculated. This cannot be undone.`)) return;
+    try { await api(`/payments/${payment._id}`, { method: "DELETE" }); notify("Payment and receipt deleted; fee balance recalculated."); load(); }
+    catch (err) { notify((err as Error).message); }
+  };
+  return <>
+    <SectionHeading eyebrow="FINANCE" title="Fees & payments" description="Record verified payments and manage fee and payment records." action={<button className="btn btn-secondary" onClick={async () => { try { const r = await api<{ created: number }>("/fees/generate", { method: "POST" }); notify(`${r.created} new monthly fee records created.`); load(); } catch (e) { notify((e as Error).message); } }}><CalendarDays size={17} /> Generate monthly fees</button>} />
+    <div className="metric-grid three-metrics">
+      <Metric label="Outstanding balance" value={money(pending.reduce((n, f) => n + f.balance, 0))} note="Across all open fee records" icon={CircleDollarSign} tone="orange" />
+      <Metric label="Overdue accounts" value={pending.filter((f) => f.status === "overdue").length} note="Past the configured grace period" icon={Clock3} tone="red" />
+      <Metric label="Payments recorded" value={payments.length} note="Recent transactions" icon={Check} tone="green" />
+    </div>
+    <div className="panel directory-panel">
+      <div className="tab-row">
+        <button className={tab === "Pending fees" ? "active" : ""} onClick={() => setTab("Pending fees")}>Pending fees <span>{pending.length}</span></button>
+        <button className={tab === "All fee records" ? "active" : ""} onClick={() => setTab("All fee records")}>All fee records <span>{fees.length}</span></button>
+        <button className={tab === "Payment history" ? "active" : ""} onClick={() => setTab("Payment history")}>Payment history</button>
+      </div>
+      {tab !== "Payment history" ? visibleFees.length ? <div className="table-wrap"><table>
+        <thead><tr><th>Student</th><th>Period</th><th>Due date</th><th>Fee</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>{visibleFees.map((f) => <tr key={f._id}>
+          <td><strong>{f.student?.name || "Student unavailable"}</strong><small className="table-sub">{f.student?.studentId || "—"}</small></td>
+          <td>{f.period}</td><td>{date(f.dueDate)}</td><td>{money(f.amount)}</td><td>{money(f.paidAmount)}</td><td><strong>{money(f.balance)}</strong></td><td><Status value={f.status} /></td>
+          <td><div className="row-actions">
+            {f.balance > 0 && <><button className="btn btn-small btn-primary" onClick={() => recordPayment(f)}>Collect</button><button className="table-action" title="Send in-app fee reminder" aria-label="Send in-app fee reminder" onClick={async () => { try { await api(`/fees/${f._id}/reminder`, { method: "POST" }); notify("Fee reminder added to the student's notifications."); } catch (e) { notify((e as Error).message); } }}><Bell size={15} /></button></>}
+            <button className="table-action delete-action" title="Delete fee and linked payment/reminder records" aria-label={`Delete ${f.period} fee`} onClick={() => removeFee(f)}><Trash2 size={15} /></button>
+          </div></td>
+        </tr>)}</tbody>
+      </table></div> : <Empty title={tab === "Pending fees" ? "All fees are settled" : "No fee records"} text={tab === "Pending fees" ? "No outstanding fee balances found." : "Generated and registered fee records will appear here."} /> : payments.length ? <div className="table-wrap"><table>
+        <thead><tr><th>Receipt</th><th>Student</th><th>Period</th><th>Payment date</th><th>Method</th><th>Amount</th><th>Actions</th></tr></thead>
+        <tbody>{payments.map((p) => <tr key={p._id}>
+          <td className="mono">{p.receiptNumber}</td><td><strong>{p.student?.name || "Student unavailable"}</strong><small className="table-sub">{p.student?.studentId || "—"}</small></td>
+          <td>{p.fee?.period || "—"}</td><td>{date(p.paidAt)}</td><td>{p.method}</td><td><strong>{money(p.amount)}</strong></td>
+          <td><div className="row-actions"><button className="table-action" title="Print or save receipt as PDF" aria-label="Print or save receipt" onClick={() => receipt(p)}><ArrowDownToLine size={16} /></button><button className="table-action delete-action" title="Delete payment and recalculate fee balance" aria-label={`Delete receipt ${p.receiptNumber}`} onClick={() => removePayment(p)}><Trash2 size={15} /></button></div></td>
+        </tr>)}</tbody>
+      </table></div> : <Empty title="No payments recorded" text="Confirmed payments will appear here." />}
+    </div>
+  </>;
 }
 function receipt(p: Payment) {
   const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] || char));
@@ -417,20 +460,26 @@ function receipt(p: Payment) {
   popup.document.close();
 }
 
-function ReportsPage({ refresh }: { refresh: number }) {
+function ReportsPage({ refresh, notify }: { refresh: number; notify: (message: string) => void }) {
   const [fees, setFees] = useState<Fee[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [students, setStudents] = useState<User[]>([]);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  useEffect(() => { Promise.all([api<{ fees: Fee[] }>("/fees"), api<{ payments: Payment[] }>("/payments"), api<{ students: User[] }>("/students")]).then(([a, b, c]) => { setFees(a.fees); setPayments(b.payments); setStudents(c.students); }); }, [refresh]);
+  const load = useCallback(() => Promise.all([api<{ fees: Fee[] }>("/fees"), api<{ payments: Payment[] }>("/payments"), api<{ students: User[] }>("/students")]).then(([a, b, c]) => { setFees(a.fees); setPayments(b.payments); setStudents(c.students); }).catch((err) => notify((err as Error).message)), [notify]);
+  useEffect(() => { load(); }, [load, refresh]);
   const filteredPayments = payments.filter((p) => (!from || new Date(p.paidAt) >= new Date(from)) && (!to || new Date(p.paidAt) <= new Date(`${to}T23:59:59`)));
   const downloadCsv = () => {
     const rows = [["Receipt", "Student", "Student ID", "Period", "Date", "Method", "Amount"], ...filteredPayments.map((p) => [p.receiptNumber, p.student?.name, p.student?.studentId, p.fee?.period, new Date(p.paidAt).toISOString(), p.method, p.amount])];
     const csv = rows.map((row) => row.map((field) => `"${String(field ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "balaji-library-report.csv"; a.click(); URL.revokeObjectURL(a.href);
   };
-  return <><SectionHeading eyebrow="INSIGHTS & EXPORTS" title="Reports" description="Review collections and outstanding fees, with a CSV export for your records." action={<button className="btn btn-primary" onClick={downloadCsv}><ArrowDownToLine size={17} /> Export CSV</button>} /><div className="report-filters"><span>Payment date</span><input aria-label="From date" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><span>to</span><input aria-label="To date" type="date" value={to} onChange={(e) => setTo(e.target.value)} /><button className="text-button" onClick={() => { setFrom(""); setTo(""); }}>Clear dates</button></div><div className="metric-grid three-metrics"><Metric label="Collections in period" value={money(filteredPayments.reduce((n, p) => n + p.amount, 0))} note={`${filteredPayments.length} recorded transactions`} icon={Wallet} tone="green" /><Metric label="Pending balance" value={money(fees.reduce((n, f) => n + f.balance, 0))} note="All unpaid / partial fee records" icon={CircleDollarSign} tone="orange" /><Metric label="Registered students" value={students.length} note={`${students.filter((s) => s.membershipActive).length} active memberships`} icon={Users} tone="blue" /></div><div className="panel report-panel"><div className="panel-heading"><div><h2>Collection report</h2><p>Payments within selected date range</p></div></div>{filteredPayments.length ? <div className="table-wrap"><table><thead><tr><th>Receipt</th><th>Student</th><th>Billing period</th><th>Date</th><th>Payment method</th><th>Amount</th></tr></thead><tbody>{filteredPayments.map((p) => <tr key={p._id}><td className="mono">{p.receiptNumber}</td><td>{p.student?.name || "—"}</td><td>{p.fee?.period || "—"}</td><td>{date(p.paidAt)}</td><td>{p.method}</td><td>{money(p.amount)}</td></tr>)}</tbody></table></div> : <Empty title="No payments in this range" text="Try widening the selected dates." />}</div></>;
+  const removePayment = async (payment: Payment) => {
+    if (!window.confirm(`Permanently delete receipt ${payment.receiptNumber} for ${money(payment.amount)}? The fee balance will be recalculated. This cannot be undone.`)) return;
+    try { await api(`/payments/${payment._id}`, { method: "DELETE" }); notify("Payment deleted; fee balance recalculated."); load(); }
+    catch (err) { notify((err as Error).message); }
+  };
+  return <><SectionHeading eyebrow="INSIGHTS & EXPORTS" title="Reports" description="Review collections and outstanding fees, with a CSV export for your records." action={<button className="btn btn-primary" onClick={downloadCsv}><ArrowDownToLine size={17} /> Export CSV</button>} /><div className="report-filters"><span>Payment date</span><input aria-label="From date" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><span>to</span><input aria-label="To date" type="date" value={to} onChange={(e) => setTo(e.target.value)} /><button className="text-button" onClick={() => { setFrom(""); setTo(""); }}>Clear dates</button></div><div className="metric-grid three-metrics"><Metric label="Collections in period" value={money(filteredPayments.reduce((n, p) => n + p.amount, 0))} note={`${filteredPayments.length} recorded transactions`} icon={Wallet} tone="green" /><Metric label="Pending balance" value={money(fees.reduce((n, f) => n + f.balance, 0))} note="All unpaid / partial fee records" icon={CircleDollarSign} tone="orange" /><Metric label="Registered students" value={students.length} note={`${students.filter((s) => s.membershipActive).length} active memberships`} icon={Users} tone="blue" /></div><div className="panel report-panel"><div className="panel-heading"><div><h2>Collection report</h2><p>Payments within selected date range</p></div></div>{filteredPayments.length ? <div className="table-wrap"><table><thead><tr><th>Receipt</th><th>Student</th><th>Billing period</th><th>Date</th><th>Payment method</th><th>Amount</th><th>Actions</th></tr></thead><tbody>{filteredPayments.map((p) => <tr key={p._id}><td className="mono">{p.receiptNumber}</td><td>{p.student?.name || "—"}</td><td>{p.fee?.period || "—"}</td><td>{date(p.paidAt)}</td><td>{p.method}</td><td>{money(p.amount)}</td><td><button className="table-action delete-action" title="Delete payment and recalculate fee balance" aria-label={`Delete receipt ${p.receiptNumber}`} onClick={() => removePayment(p)}><Trash2 size={15} /></button></td></tr>)}</tbody></table></div> : <Empty title="No payments in this range" text="Try widening the selected dates." />}</div></>;
 }
 
 function ReminderDeliveryReportPage() {
@@ -439,7 +488,7 @@ function ReminderDeliveryReportPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(() => {
-    const params = new URLSearchParams({ limit: "200" });
+    const params = new URLSearchParams();
     if (channel) params.set("channel", channel);
     if (status) params.set("status", status);
     setError("");
@@ -448,6 +497,11 @@ function ReminderDeliveryReportPage() {
       .catch((err) => setError((err as Error).message));
   }, [channel, status]);
   useEffect(() => { load(); }, [load]);
+  const remove = async (reminder: ReminderRecord) => {
+    if (!window.confirm(`Permanently remove this ${reminder.channel} delivery attempt (${reminder.status})? It will disappear from the report. This cannot be undone.`)) return;
+    try { await api(`/reminders/${reminder._id}`, { method: "DELETE" }); load(); }
+    catch (err) { setError((err as Error).message); }
+  };
   const sent = reminders.filter((reminder) => reminder.status === "sent").length;
   const failed = reminders.filter((reminder) => reminder.status === "failed").length;
   const pending = reminders.filter((reminder) => reminder.status === "pending").length;
@@ -465,7 +519,7 @@ function ReminderDeliveryReportPage() {
     </div>
     <div className="panel report-panel">
       <div className="panel-heading"><div><h2>Reminder attempt history</h2><p>Each row is one student, fee, channel, and idempotent request attempt.</p></div></div>
-      {error ? <div className="form-error">{error}</div> : reminders.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Fee period</th><th>Channel</th><th>Status</th><th>Attempted</th><th>Provider error</th></tr></thead><tbody>{reminders.map((reminder) => <tr key={reminder._id}><td>{reminder.student?.name || "Student record unavailable"}</td><td className="mono">{reminder.student?.studentId || "—"}</td><td>{reminder.fee?.period || "—"}</td><td>{reminder.channel === "whatsapp" ? "WhatsApp" : "Email"}</td><td><Status value={reminder.status.toUpperCase()} /></td><td>{date(reminder.attemptedAt)}</td><td>{reminder.metaErrorCode ? `Meta #${reminder.metaErrorCode}: ` : ""}{reminder.metaErrorMessage || reminder.error || "—"}</td></tr>)}</tbody></table></div> : <Empty title="No reminder attempts yet" text="Attempts will appear here after a scheduled or manual reminder run." />}
+      {error ? <div className="form-error">{error}</div> : reminders.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Fee period</th><th>Channel</th><th>Status</th><th>Attempted</th><th>Provider error</th><th>Actions</th></tr></thead><tbody>{reminders.map((reminder) => <tr key={reminder._id}><td>{reminder.student?.name || "Student record unavailable"}</td><td className="mono">{reminder.student?.studentId || "—"}</td><td>{reminder.fee?.period || "—"}</td><td>{reminder.channel === "whatsapp" ? "WhatsApp" : "Email"}</td><td><Status value={reminder.status.toUpperCase()} /></td><td>{date(reminder.attemptedAt)}</td><td>{reminder.metaErrorCode ? `Meta #${reminder.metaErrorCode}: ` : ""}{reminder.metaErrorMessage || reminder.error || "—"}</td><td><button className="table-action delete-action" title="Delete delivery record" aria-label="Delete delivery record" onClick={() => remove(reminder)}><Trash2 size={15} /></button></td></tr>)}</tbody></table></div> : <Empty title="No reminder attempts yet" text="Attempts will appear here after a scheduled or manual reminder run." />}
     </div>
   </>;
 }
@@ -496,11 +550,11 @@ function AdminsPage({ refresh, notify }: any) {
   };
   const toggle = async (admin: User) => { try { await api(`/admins/${admin.id}`, { method: "PATCH", body: JSON.stringify({ active: !admin.active }) }); load(); notify("Administrator account updated."); } catch (e) { notify((e as Error).message); } };
   const remove = async (admin: User) => {
-    if (!window.confirm(`Remove ${admin.name}'s administrator access? Their account record will be retained but they will no longer be able to sign in.`)) return;
-    try { await api(`/admins/${admin.id}`, { method: "DELETE" }); notify("Administrator access removed."); load(); }
+    if (!window.confirm(`Permanently delete administrator account ${admin.name} (${admin.email})? This cannot be undone.`)) return;
+    try { await api(`/admins/${admin.id}`, { method: "DELETE" }); notify("Administrator account permanently deleted."); load(); }
     catch (err) { notify((err as Error).message); }
   };
-  return <><SectionHeading eyebrow="ACCESS CONTROL" title="Administrators" description="Manage trusted staff with access to library operations." /><div className="admin-layout"><form className="panel admin-create" onSubmit={create}><div className="panel-heading"><div><h2>Add administrator</h2><p>Credentials are never shown after creation.</p></div><div className="form-icon"><Shield size={18} /></div></div><div className="form-stack"><label>Full name<input name="name" required /></label><label>Email address<input name="email" type="email" required /></label><label>Temporary password<input name="password" type="password" minLength={12} required /><small>At least 12 characters</small></label><button className="btn btn-primary"><Plus size={16} /> Create account</button></div></form><div className="panel"><div className="panel-heading"><div><h2>Team members</h2><p>{admins.length} administrator accounts</p></div></div>{admins.length ? admins.map((a) => <div className="admin-row" key={a.id}><div className="avatar">{a.name[0]}</div><div className="admin-meta"><strong>{a.name}</strong><small>{a.email}</small></div><Status value={a.active ? "Active" : "Inactive"} /><button className="table-action" onClick={() => toggle(a)} title="Toggle access"><ArrowLeftRight size={16} /></button><button className="table-action delete-action" disabled={!a.active} onClick={() => remove(a)} title={a.active ? "Remove admin access" : "Admin access already removed"}><Trash2 size={15} /></button></div>) : <Empty title="No administrators" />}</div></div></>;
+  return <><SectionHeading eyebrow="ACCESS CONTROL" title="Administrators" description="Manage trusted staff with access to library operations." /><div className="admin-layout"><form className="panel admin-create" onSubmit={create}><div className="panel-heading"><div><h2>Add administrator</h2><p>Credentials are never shown after creation.</p></div><div className="form-icon"><Shield size={18} /></div></div><div className="form-stack"><label>Full name<input name="name" required /></label><label>Email address<input name="email" type="email" required /></label><label>Temporary password<input name="password" type="password" minLength={12} required /><small>At least 12 characters</small></label><button className="btn btn-primary"><Plus size={16} /> Create account</button></div></form><div className="panel"><div className="panel-heading"><div><h2>Team members</h2><p>{admins.length} administrator accounts</p></div></div>{admins.length ? admins.map((a) => <div className="admin-row" key={a.id}><div className="avatar">{a.name[0]}</div><div className="admin-meta"><strong>{a.name}</strong><small>{a.email}</small></div><Status value={a.active ? "Active" : "Inactive"} /><button className="table-action" onClick={() => toggle(a)} title="Toggle access"><ArrowLeftRight size={16} /></button><button className="table-action delete-action" onClick={() => remove(a)} title="Permanently delete admin account"><Trash2 size={15} /></button></div>) : <Empty title="No administrators" />}</div></div></>;
 }
 
 function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string) => void }) {

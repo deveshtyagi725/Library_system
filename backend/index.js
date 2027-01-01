@@ -95,6 +95,7 @@ const noticeSchema = new mongoose.Schema({
   message: { type: String, required: true },
   audience: { type: String, enum: ["all", "admin", "student"], default: "all" },
   student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee" },
 }, { timestamps: true });
 const reminderLogSchema = new mongoose.Schema({
   fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee", required: true },
@@ -111,6 +112,12 @@ const reminderLogSchema = new mongoose.Schema({
   error: String,
 }, { timestamps: true });
 reminderLogSchema.index({ fee: 1, eventKey: 1, channel: 1 }, { unique: true });
+const reminderSuppressionSchema = new mongoose.Schema({
+  fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee", required: true },
+  eventKey: { type: String, required: true },
+  channel: { type: String, enum: ["whatsapp", "email"], required: true },
+});
+reminderSuppressionSchema.index({ fee: 1, eventKey: 1, channel: 1 }, { unique: true });
 
 const User = mongoose.model("User", userSchema);
 const Fee = mongoose.model("Fee", feeSchema);
@@ -119,6 +126,7 @@ const Seat = mongoose.model("Seat", seatSchema);
 const Settings = mongoose.model("Settings", settingSchema);
 const Notice = mongoose.model("Notice", noticeSchema);
 const ReminderLog = mongoose.model("ReminderLog", reminderLogSchema);
+const ReminderSuppression = mongoose.model("ReminderSuppression", reminderSuppressionSchema);
 
 function auth(requiredRole) {
   return async (req, res, next) => {
@@ -301,6 +309,7 @@ async function sendEmailReminder(student, fee, balance, settings) {
 }
 
 async function claimReminder(fee, eventKey, channel, now) {
+  if (await ReminderSuppression.exists({ fee: fee._id, eventKey, channel })) return null;
   try {
     const retryBefore = new Date(now.getTime() - 12 * 60 * 60 * 1000);
     const staleBefore = new Date(now.getTime() - 15 * 60 * 1000);
@@ -624,9 +633,34 @@ app.patch("/api/students/:id", auth("admin"), async (req, res) => {
   res.json({ student: publicUser(student) });
 });
 app.delete("/api/students/:id", auth("admin"), async (req, res) => {
-  const student = await User.findOneAndUpdate({ _id: req.params.id, role: "student" }, { active: false, membershipActive: false }, { new: true });
-  if (!student) return res.status(404).json({ error: "Student not found." });
-  res.json({ student: publicUser(student) });
+  const session = await mongoose.startSession();
+  let deleted = false;
+  try {
+    await session.withTransaction(async () => {
+      deleted = false;
+      const student = await User.findOne({ _id: req.params.id, role: "student" }).session(session);
+      if (!student) return;
+      const fees = await Fee.find({ student: student._id }).select("_id").session(session);
+      const feeIds = fees.map((fee) => fee._id);
+      const linkedRecords = { $or: [{ student: student._id }, { fee: { $in: feeIds } }] };
+      if (await ReminderLog.exists({ ...linkedRecords, status: "processing" }).session(session)) {
+        const error = new Error("A reminder is still being delivered for this student. Try again when it finishes.");
+        error.status = 409;
+        throw error;
+      }
+      await Payment.deleteMany(linkedRecords, { session });
+      await ReminderLog.deleteMany(linkedRecords, { session });
+      await ReminderSuppression.deleteMany({ fee: { $in: feeIds } }, { session });
+      await Notice.deleteMany({ student: student._id }, { session });
+      await Fee.deleteMany({ student: student._id }, { session });
+      const result = await User.deleteOne({ _id: student._id, role: "student" }, { session });
+      deleted = result.deletedCount === 1;
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!deleted) return res.status(404).json({ error: "Student not found." });
+  res.json({ ok: true });
 });
 app.patch("/api/students/:id/password", auth("admin"), async (req, res) => {
   const { password } = req.body;
@@ -683,6 +717,32 @@ app.get("/api/fees", auth(), async (req, res) => {
 app.post("/api/fees/generate", auth("admin"), async (_req, res) => {
   res.json({ created: await generateMonthlyFeeRecords() });
 });
+app.delete("/api/fees/:id", auth("admin"), async (req, res) => {
+  const session = await mongoose.startSession();
+  let deleted = false;
+  try {
+    await session.withTransaction(async () => {
+      deleted = false;
+      const fee = await Fee.findById(req.params.id).session(session);
+      if (!fee) return;
+      if (await ReminderLog.exists({ fee: fee._id, status: "processing" }).session(session)) {
+        const error = new Error("A reminder is still being delivered for this fee. Try again when it finishes.");
+        error.status = 409;
+        throw error;
+      }
+      await Payment.deleteMany({ fee: fee._id }, { session });
+      await ReminderLog.deleteMany({ fee: fee._id }, { session });
+      await ReminderSuppression.deleteMany({ fee: fee._id }, { session });
+      await Notice.deleteMany({ fee: fee._id }, { session });
+      const result = await Fee.deleteOne({ _id: fee._id }, { session });
+      deleted = result.deletedCount === 1;
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!deleted) return res.status(404).json({ error: "Fee record not found." });
+  res.json({ ok: true });
+});
 app.get("/api/reminders/report", auth("admin"), async (req, res) => {
   const { channel, status } = req.query;
   if (channel && !["whatsapp", "email"].includes(String(channel))) return res.status(400).json({ error: "Choose a valid reminder channel." });
@@ -691,13 +751,10 @@ app.get("/api/reminders/report", auth("admin"), async (req, res) => {
   if (channel) filter.channel = channel;
   if (status === "pending") filter.status = { $in: ["pending", "processing"] };
   else if (status) filter.status = status;
-  const requestedLimit = Number(req.query.limit || 200);
-  const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 500) : 200;
   const reminders = await ReminderLog.find(filter)
     .populate("student", "name studentId")
     .populate("fee", "period amount dueDate")
     .sort({ attemptedAt: -1 })
-    .limit(limit)
     .lean();
   res.json({
     reminders: reminders.map((reminder) => ({
@@ -706,6 +763,35 @@ app.get("/api/reminders/report", auth("admin"), async (req, res) => {
       metaErrorCode: reminder.metaErrorCode || Number(reminder.error?.match(/\(code (\d+)\)/)?.[1]) || null,
     })),
   });
+});
+app.delete("/api/reminders/:id", auth("admin"), async (req, res) => {
+  const session = await mongoose.startSession();
+  let deleted = false;
+  try {
+    await session.withTransaction(async () => {
+      deleted = false;
+      const reminder = await ReminderLog.findOne({ _id: req.params.id, status: { $ne: "processing" } }).session(session);
+      if (!reminder) {
+        if (await ReminderLog.exists({ _id: req.params.id }).session(session)) {
+          const error = new Error("This reminder is being delivered. Try deleting it after delivery finishes.");
+          error.status = 409;
+          throw error;
+        }
+        return;
+      }
+      await ReminderSuppression.updateOne(
+        { fee: reminder.fee, eventKey: reminder.eventKey, channel: reminder.channel },
+        { $setOnInsert: { fee: reminder.fee, eventKey: reminder.eventKey, channel: reminder.channel } },
+        { upsert: true, session },
+      );
+      const result = await ReminderLog.deleteOne({ _id: reminder._id, status: { $ne: "processing" } }, { session });
+      deleted = result.deletedCount === 1;
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!deleted) return res.status(404).json({ error: "Reminder delivery record not found." });
+  res.json({ ok: true });
 });
 app.post("/api/reminders/send-now", auth("admin"), async (req, res, next) => {
   try {
@@ -756,12 +842,41 @@ app.post("/api/fees/:id/reminder", auth("admin"), async (req, res) => {
     message: `${fee.student.name}, your ${fee.period} membership fee has an outstanding balance of ₹${status.balance}. Please contact the library to arrange payment.`,
     audience: "student",
     student: fee.student._id,
+    fee: fee._id,
   });
   res.status(201).json({ notice });
 });
 app.get("/api/payments", auth(), async (req, res) => {
   const filter = req.user.role === "student" ? { student: req.user._id } : {};
-  res.json({ payments: await Payment.find(filter).populate("student", "name studentId").populate("fee", "period").sort({ paidAt: -1 }).limit(500) });
+  res.json({ payments: await Payment.find(filter).populate("student", "name studentId").populate("fee", "period").sort({ paidAt: -1 }) });
+});
+app.delete("/api/payments/:id", auth("admin"), async (req, res) => {
+  const session = await mongoose.startSession();
+  let deleted = false;
+  try {
+    await session.withTransaction(async () => {
+      deleted = false;
+      const payment = await Payment.findById(req.params.id).session(session);
+      if (!payment) return;
+      const fee = await Fee.findById(payment.fee).session(session);
+      if (!fee) {
+        const error = new Error("The fee linked to this payment no longer exists.");
+        error.status = 409;
+        throw error;
+      }
+      await Payment.deleteOne({ _id: payment._id }, { session });
+      const remainingPayments = await Payment.aggregate([
+        { $match: { fee: fee._id } },
+        { $group: { _id: null, total: { $sum: "$amount" } } },
+      ]).session(session);
+      await Fee.updateOne({ _id: fee._id }, { $set: { settledAmount: remainingPayments[0]?.total || 0 } }, { session });
+      deleted = true;
+    });
+  } finally {
+    await session.endSession();
+  }
+  if (!deleted) return res.status(404).json({ error: "Payment record not found." });
+  res.json({ ok: true });
 });
 
 app.get("/api/seats", auth(), async (_req, res) => {
@@ -879,9 +994,9 @@ app.patch("/api/admins/:id", auth("admin"), async (req, res) => {
 });
 app.delete("/api/admins/:id", auth("admin"), async (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: "You cannot remove your own administrator account." });
-  const admin = await User.findOneAndUpdate({ _id: req.params.id, role: "admin" }, { active: false }, { new: true }).select("-passwordHash");
+  const admin = await User.findOneAndDelete({ _id: req.params.id, role: "admin" }).select("-passwordHash");
   if (!admin) return res.status(404).json({ error: "Administrator not found." });
-  res.json({ admin: publicUser(admin) });
+  res.json({ ok: true });
 });
 app.get("/api/notices", auth(), async (req, res) => res.json({ notices: await Notice.find(req.user.role === "admin" ? {} : { $or: [{ audience: "all" }, { student: req.user._id }] }).sort({ createdAt: -1 }) }));
 app.post("/api/notices", auth("admin"), async (req, res) => {
@@ -906,6 +1021,7 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Err
 await mongoose.connect(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/balaji-library");
 await Fee.init();
 await ReminderLog.init();
+await ReminderSuppression.init();
 await ReminderLog.updateMany({ status: "processing" }, { $set: { status: "pending" } });
 if (!await User.exists({ role: "admin" })) {
   const email = String(process.env.INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
