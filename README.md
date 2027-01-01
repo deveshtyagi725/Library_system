@@ -57,6 +57,7 @@ The React/Vite frontend can deploy to Vercel independently from the Express API.
 
 - One-time environment-seeded Super Admin account, JWT sessions, bcrypt password hashing, and server-side role checks.
 - Admin-managed student and administrator accounts; student self-registration is not available.
+- Student passwords set by admins are exactly 4 numeric digits; administrator passwords remain at least 12 characters. Four-digit student passwords are easier to guess.
 - Membership package rates, settings, student records, seat assignment display, reservations, and seat capacity.
 - Admin student directory CSV export and printable student-details PDF export; both respect the current search and membership-status filters.
 - Monthly fee records, idempotent monthly fee generation, partial/full payment recording, payment ledger, and downloadable receipt text.

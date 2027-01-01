@@ -573,8 +573,8 @@ app.get("/api/students", auth("admin"), async (req, res) => {
 });
 app.post("/api/students", auth("admin"), async (req, res) => {
   const { name, email, mobile, whatsappNumber, password, packageName, seatNumber, seatType, membershipStart, fatherName, address, profilePhoto } = req.body;
-  if (!name || !fatherName || !mobile || !whatsappNumber || !address || !password || !packageName || !seatType || !membershipStart) return res.status(400).json({ error: "Name, father's name, mobile, WhatsApp, address, password, package, seat type, and joining date are required." });
-  if (password.length < 12) return res.status(400).json({ error: "Temporary password must contain at least 12 characters." });
+  if (!name || !fatherName || !mobile || !whatsappNumber || !address || !packageName || !seatType || !membershipStart) return res.status(400).json({ error: "Name, father's name, mobile, WhatsApp, address, password, package, seat type, and joining date are required." });
+  if (typeof password !== "string" || !/^[0-9]{4}$/.test(password)) return res.status(400).json({ error: "Student password must be exactly 4 digits." });
   if (email && await User.exists({ email: email.toLowerCase() })) return res.status(409).json({ error: "An account with this email already exists." });
   if (profilePhoto && !validProfilePhoto(profilePhoto)) return res.status(400).json({ error: "Choose a JPEG, PNG, or WebP photo under 10 MB." });
   const settings = await Settings.findOne() || await Settings.create({});
@@ -664,7 +664,7 @@ app.delete("/api/students/:id", auth("admin"), async (req, res) => {
 });
 app.patch("/api/students/:id/password", auth("admin"), async (req, res) => {
   const { password } = req.body;
-  if (typeof password !== "string" || password.length < 12) return res.status(400).json({ error: "Temporary password must contain at least 12 characters." });
+  if (typeof password !== "string" || !/^[0-9]{4}$/.test(password)) return res.status(400).json({ error: "Student password must be exactly 4 digits." });
   const student = await User.findOne({ _id: req.params.id, role: "student" });
   if (!student) return res.status(404).json({ error: "Student not found." });
   student.passwordHash = await bcrypt.hash(password, 12);
