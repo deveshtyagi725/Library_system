@@ -58,6 +58,7 @@ The React/Vite frontend can deploy to Vercel independently from the Express API.
 - One-time environment-seeded Super Admin account, JWT sessions, bcrypt password hashing, and server-side role checks.
 - Admin-managed student and administrator accounts; student self-registration is not available.
 - Membership package rates, settings, student records, seat assignment display, reservations, and seat capacity.
+- Admin student directory CSV export and printable student-details PDF export; both respect the current search and membership-status filters.
 - Monthly fee records, idempotent monthly fee generation, partial/full payment recording, payment ledger, and downloadable receipt text.
 - Student read-only profile, private dashboard, membership fee history, and announcements. Students cannot edit account details or passwords.
 - Admins can permanently delete student accounts and their linked fees, payments, receipts, and reminder attempts; delete individual fee/payment/delivery records and notices; and remove other administrator accounts, unused packages, and unassigned seat reservations. Permanent deletes require confirmation and cannot be undone. Deleting a reminder report row keeps only an internal idempotency marker so scheduled jobs cannot resend that same attempt.

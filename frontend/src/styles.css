@@ -59,7 +59,9 @@ button { cursor: pointer; }
 h1, h2, p { margin-top: 0; }
 .section-heading h1 { margin: 0; font: 700 25px Manrope, sans-serif; color: #182841; letter-spacing: -.85px; }
 .section-heading p { margin: 7px 0 0; color: #8290a4; font-size: 12px; }
+.student-export-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 37px; padding: 0 14px; border: 1px solid transparent; border-radius: 7px; font-size: 11px; font-weight: 600; transition: transform .16s, background .16s, box-shadow .16s; white-space: nowrap; }
+.btn:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
 .btn:hover { transform: translateY(-1px); }
 .btn-primary { color: white; background: #3766d5; box-shadow: 0 3px 8px #3766d526; }
 .btn-primary:hover { background: #2e5bc7; box-shadow: 0 5px 13px #3766d538; }
@@ -489,6 +491,9 @@ td strong { color: #34435b; font-weight: 600; }
   .auth-brand span { display: none; }
   .modal-card { padding: 16px; }
   .section-heading > .btn, .section-heading > div:last-child { align-self: stretch; }
+  .student-export-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .student-export-actions .btn { width: 100%; }
+  .student-export-actions .btn-primary { grid-column: 1 / -1; }
   .landing-brand strong { font-size: 12px; }
   .landing-brand small { font-size: 7px; }
   .landing-brand .brand-mark { width: 32px; height: 32px; flex-basis: 32px; }

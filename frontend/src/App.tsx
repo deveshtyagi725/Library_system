@@ -314,7 +314,52 @@ function StudentsPage({ refresh, notify, openModal, changed }: any) {
     if (password) await api(`/students/${student.id}/password`, { method: "PATCH", body: JSON.stringify({ password }) });
     openModal(null); notify("Student details updated."); changed(); load();
   }} />);
-  return <><SectionHeading eyebrow="MEMBER DIRECTORY" title="Students" description="Manage student records, membership, seat assignments, and permanent deletion." action={<button className="btn btn-primary" onClick={addStudent}><Plus size={17} /> Register student</button>} /><div className="panel directory-panel"><div className="directory-toolbar"><div className="search-field"><Search size={17} /><input placeholder="Search name, mobile, WhatsApp, or ID" value={query} onChange={(e) => setQuery(e.target.value)} /></div><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span className="result-count">{filtered.length} students</span></div>{filtered.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Father’s name</th><th>Mobile</th><th>WhatsApp</th><th>Full address</th><th>Seat number</th><th>Seat type</th><th>Membership package</th><th>Joining date</th><th>Status</th><th /></tr></thead><tbody>{filtered.map((s) => <tr key={s.id}><td><div className="person-cell"><StudentAvatar student={s} /><strong>{s.name}</strong></div></td><td className="mono">{s.studentId}</td><td>{s.fatherName || "—"}</td><td>{s.mobile || "—"}</td><td>{s.whatsappNumber || "—"}</td><td className="address-cell">{s.address || "—"}</td><td>{s.seatNumber || "—"}</td><td><Status value={s.seatType || "flexible"} /></td><td>{s.packageName}<small className="table-sub">{money(s.monthlyFee)} / month</small></td><td>{date(s.membershipStart)}</td><td><Status value={s.membershipActive ? "Active" : "Inactive"} /></td><td><div className="row-actions"><button className="table-action" title="Edit student" onClick={() => edit(s)}><Pencil size={15} /></button><button className="table-action" title="Toggle membership" onClick={() => toggle(s)}><ArrowLeftRight size={16} /></button><button className="table-action delete-action" title="Permanently delete student and linked records" aria-label={`Permanently delete ${s.name}`} onClick={() => removeStudent(s)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching students" text="Adjust your search or register a new student." />}</div></>;
+  const exportColumns: { label: string; value: (student: User) => string }[] = [
+    { label: "Student ID", value: (s) => s.studentId || "" },
+    { label: "Full name", value: (s) => s.name },
+    { label: "Email", value: (s) => s.email || "" },
+    { label: "Mobile", value: (s) => s.mobile || "" },
+    { label: "WhatsApp", value: (s) => s.whatsappNumber || "" },
+    { label: "Father's name", value: (s) => s.fatherName || "" },
+    { label: "Emergency contact", value: (s) => s.emergencyContact || "" },
+    { label: "Address", value: (s) => s.address || "" },
+    { label: "Membership package", value: (s) => s.packageName || "" },
+    { label: "Monthly fee (INR)", value: (s) => String(s.monthlyFee ?? "") },
+    { label: "Seat type", value: (s) => s.seatType || "" },
+    { label: "Seat number", value: (s) => s.seatNumber || "" },
+    { label: "Membership start", value: (s) => s.membershipStart ? date(s.membershipStart) : "" },
+    { label: "Membership end", value: (s) => s.membershipEnd ? date(s.membershipEnd) : "" },
+    { label: "Membership status", value: (s) => s.membershipActive ? "Active" : "Inactive" },
+    { label: "Account status", value: (s) => s.active ? "Active" : "Inactive" },
+  ];
+  const exportCsv = () => {
+    const escapeCsv = (value: string) => {
+      const safe = /^[\s]*[=+\-@]/.test(value) ? `'${value}` : value;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = [
+      exportColumns.map((column) => escapeCsv(column.label)).join(","),
+      ...filtered.map((student) => exportColumns.map((column) => escapeCsv(column.value(student))).join(",")),
+    ].join("\r\n");
+    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `balaji-library-students-${localDateInput()}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const exportPdf = () => {
+    const popup = window.open("", "_blank");
+    if (!popup) { notify("Allow pop-ups to print or save the student list as PDF."); return; }
+    popup.opener = null;
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] || char));
+    const records = filtered.map((student) => `<article class="student"><h2>${escapeHtml(student.name)} <span>${escapeHtml(student.studentId || "")}</span></h2><dl>${exportColumns.slice(2).map((column) => `<div><dt>${escapeHtml(column.label)}</dt><dd>${escapeHtml(column.value(student) || "—")}</dd></div>`).join("")}</dl></article>`).join("");
+    popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Balaji Library — Student details</title><style>
+      *{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#24334a;margin:24px}header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #315fc9;padding-bottom:12px;margin-bottom:16px}h1{font-size:20px;margin:0 0 5px}header p{font-size:11px;color:#63738b;margin:0}.print{padding:9px 13px;border:0;border-radius:5px;background:#315fc9;color:white;font-size:12px;cursor:pointer}.student{break-inside:avoid;border:1px solid #dfe5ee;border-radius:7px;padding:12px;margin:0 0 12px}.student h2{font-size:14px;margin:0 0 9px}.student h2 span{font-size:11px;color:#64748b;font-weight:400;margin-left:6px}dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;margin:0}dl div{min-width:0}dt{font-size:9px;color:#78869a;margin-bottom:3px}dd{font-size:11px;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}@page{size:landscape;margin:12mm}@media print{body{margin:0}.print{display:none}}
+    </style></head><body><header><div><h1>Balaji Library — Student details</h1><p>${filtered.length} student${filtered.length === 1 ? "" : "s"} · Generated ${escapeHtml(new Date().toLocaleString("en-IN"))}${query.trim() || status ? ` · Filter: ${escapeHtml([query.trim(), status].filter(Boolean).join(" / "))}` : ""}</p></div><button class="print" onclick="window.print()">Print / Save as PDF</button></header>${records}</body></html>`);
+    popup.document.close();
+  };
+  return <><SectionHeading eyebrow="MEMBER DIRECTORY" title="Students" description="Manage student records, membership, seat assignments, and permanent deletion." action={<div className="student-export-actions"><button className="btn btn-secondary" disabled={!filtered.length} onClick={exportCsv}><ArrowDownToLine size={16} /> Export CSV</button><button className="btn btn-secondary" disabled={!filtered.length} onClick={exportPdf}><ClipboardList size={16} /> Export PDF</button><button className="btn btn-primary" onClick={addStudent}><Plus size={17} /> Register student</button></div>} /><div className="panel directory-panel"><div className="directory-toolbar"><div className="search-field"><Search size={17} /><input placeholder="Search name, mobile, WhatsApp, or ID" value={query} onChange={(e) => setQuery(e.target.value)} /></div><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select><span className="result-count">{filtered.length} students</span></div>{filtered.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Father’s name</th><th>Mobile</th><th>WhatsApp</th><th>Full address</th><th>Seat number</th><th>Seat type</th><th>Membership package</th><th>Joining date</th><th>Status</th><th /></tr></thead><tbody>{filtered.map((s) => <tr key={s.id}><td><div className="person-cell"><StudentAvatar student={s} /><strong>{s.name}</strong></div></td><td className="mono">{s.studentId}</td><td>{s.fatherName || "—"}</td><td>{s.mobile || "—"}</td><td>{s.whatsappNumber || "—"}</td><td className="address-cell">{s.address || "—"}</td><td>{s.seatNumber || "—"}</td><td><Status value={s.seatType || "flexible"} /></td><td>{s.packageName}<small className="table-sub">{money(s.monthlyFee)} / month</small></td><td>{date(s.membershipStart)}</td><td><Status value={s.membershipActive ? "Active" : "Inactive"} /></td><td><div className="row-actions"><button className="table-action" title="Edit student" onClick={() => edit(s)}><Pencil size={15} /></button><button className="table-action" title="Toggle membership" onClick={() => toggle(s)}><ArrowLeftRight size={16} /></button><button className="table-action delete-action" title="Permanently delete student and linked records" aria-label={`Permanently delete ${s.name}`} onClick={() => removeStudent(s)}><Trash2 size={15} /></button></div></td></tr>)}</tbody></table></div> : <Empty title="No matching students" text="Adjust your search or register a new student." />}</div></>;
 }
 
 function StudentForm({ packages, onClose, onSave }: any) {
