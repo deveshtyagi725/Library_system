@@ -8,7 +8,20 @@ import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import { nextScheduledReminderAttempt } from "./reminder-schedule.js";
 import { isWhatsAppReminderEligible, normalizeWhatsAppRecipient } from "./reminder-delivery.js";
-import { smtpConnectionErrorMessage } from "./smtp-diagnostics.js";
+import {
+  buildEmailJsTemplateParams,
+  checkEmailJsConnection,
+  createEmailJsSender,
+  isValidEmailAddress,
+} from "./emailjs-delivery.js";
+
+const emailJsConfig = {
+  serviceId: process.env.EMAILJS_SERVICE_ID || "",
+  templateId: process.env.EMAILJS_TEMPLATE_ID || "",
+  publicKey: process.env.EMAILJS_PUBLIC_KEY || "",
+  privateKey: process.env.EMAILJS_PRIVATE_KEY || "",
+};
+const emailJsSender = createEmailJsSender({ config: emailJsConfig });
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
@@ -101,6 +114,7 @@ const noticeSchema = new mongoose.Schema({
 const reminderLogSchema = new mongoose.Schema({
   fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee", required: true },
   student: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  recipientEmail: String,
   eventKey: { type: String, required: true },
   channel: { type: String, enum: ["whatsapp", "email"], required: true },
   status: { type: String, enum: ["pending", "processing", "sent", "failed"], required: true },
@@ -197,17 +211,22 @@ async function generateMonthlyFeeRecords() {
 }
 
 function reminderIntegrationStatus(settings) {
-  const hasSmtpAuth = Boolean(process.env.SMTP_USER && process.env.SMTP_PASSWORD);
-  const hasPartialSmtpAuth = Boolean(process.env.SMTP_USER || process.env.SMTP_PASSWORD) && !hasSmtpAuth;
-  const smtpPort = Number(process.env.SMTP_PORT || 587);
   return {
     whatsappConfigured: Boolean(process.env.META_WA_ACCESS_TOKEN && process.env.META_WA_PHONE_NUMBER_ID && (settings?.whatsappTemplateName || process.env.META_WA_TEMPLATE_NAME)),
-    emailConfigured: Boolean(process.env.SMTP_HOST && process.env.MAIL_FROM && Number.isInteger(smtpPort) && smtpPort > 0 && smtpPort <= 65535 && !hasPartialSmtpAuth),
+    emailConfigured: Boolean(emailJsConfig.serviceId && emailJsConfig.templateId && emailJsConfig.publicKey && emailJsConfig.privateKey),
   };
 }
 
 function redactProviderSecrets(message) {
-  return [process.env.META_WA_ACCESS_TOKEN, process.env.META_WA_PHONE_NUMBER_ID, process.env.SMTP_PASSWORD]
+  return [
+    process.env.META_WA_ACCESS_TOKEN,
+    process.env.META_WA_PHONE_NUMBER_ID,
+    process.env.SMTP_PASSWORD,
+    emailJsConfig.serviceId,
+    emailJsConfig.templateId,
+    emailJsConfig.publicKey,
+    emailJsConfig.privateKey,
+  ]
     .filter(Boolean)
     .reduce((safeMessage, secret) => safeMessage.split(secret).join("[redacted]"), String(message || "Connection failed."))
     .slice(0, 350);
@@ -234,18 +253,7 @@ async function checkWhatsAppConnection(settings) {
 }
 
 async function checkEmailConnection() {
-  if (!reminderIntegrationStatus().emailConfigured) {
-    return { configured: false, ok: false, message: "Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, and MAIL_FROM on the backend. Set both SMTP_USER and SMTP_PASSWORD if SMTP authentication is required." };
-  }
-  const transport = getMailTransport();
-  try {
-    await transport.verify();
-    return { configured: true, ok: true, message: "SMTP server connection and authentication succeeded." };
-  } catch (error) {
-    return { configured: true, ok: false, message: smtpConnectionErrorMessage(error, Number(process.env.SMTP_PORT || 587), redactProviderSecrets) };
-  } finally {
-    transport.close();
-  }
+  return checkEmailJsConnection(emailJsConfig);
 }
 
 function getMailTransport() {
@@ -345,14 +353,16 @@ async function sendEmailReminder(student, fee, balance, settings) {
   const values = reminderTemplateValues(student, fee, balance, settings.libraryName);
   const subject = renderReminderTemplate(settings.emailReminderSubject, values).replace(/[\r\n]+/g, " ").trim();
   const text = renderReminderTemplate(settings.emailReminderBody, values);
-  const html = escapeHtml(text).replace(/\r?\n/g, "<br>");
-  return getMailTransport().sendMail({
-    from: process.env.MAIL_FROM,
-    to: student.email,
+  const templateParams = buildEmailJsTemplateParams({
+    student,
+    fee,
+    balance,
+    dueDate: values.dueDate,
+    libraryName: settings.libraryName,
     subject,
-    text,
-    html,
+    message: text,
   });
+  return emailJsSender.send(templateParams);
 }
 
 async function claimReminder(fee, eventKey, channel, now) {
@@ -373,6 +383,7 @@ async function claimReminder(fee, eventKey, channel, now) {
       {
         $set: {
           student: fee.student._id,
+          ...(channel === "email" ? { recipientEmail: String(fee.student.email || "").trim().toLowerCase() } : {}),
           status: "pending",
           attemptedAt: now,
           providerMessageId: "",
@@ -393,7 +404,7 @@ async function claimReminder(fee, eventKey, channel, now) {
 
 async function deliverFeeReminder(fee, eventKey, channel, now, outstandingBalance, settings, feeStatusValue) {
   const student = fee.student;
-  if (channel === "email" && !student.email) return "skipped";
+  if (channel === "email" && !isValidEmailAddress(student.email)) return "skipped";
   if (channel === "whatsapp" && !student.whatsappNumber) return "skipped";
   if (channel === "whatsapp" && !isWhatsAppReminderEligible({
     active: student.active,
@@ -433,9 +444,7 @@ async function deliverFeeReminder(fee, eventKey, channel, now, outstandingBalanc
     );
     return "sent";
   } catch (error) {
-    const message = channel === "email"
-      ? smtpConnectionErrorMessage(error, Number(process.env.SMTP_PORT || 587), redactProviderSecrets)
-      : String(error?.message || "Reminder delivery failed.").slice(0, 500);
+    const message = redactProviderSecrets(error?.message || "Reminder delivery failed.").slice(0, 500);
     await ReminderLog.updateOne(
       { _id: claim._id },
       {
@@ -809,6 +818,7 @@ app.get("/api/reminders/report", auth("admin"), async (req, res) => {
     reminders: reminders.map((reminder) => ({
       ...reminder,
       status: reminder.status === "processing" ? "pending" : reminder.status,
+      recipientEmail: reminder.recipientEmail || "",
       metaErrorCode: reminder.metaErrorCode || Number(reminder.error?.match(/\(code (\d+)\)/)?.[1]) || null,
     })),
   });

@@ -18,15 +18,11 @@ services:
         sync: false
       - key: INITIAL_ADMIN_PASSWORD
         sync: false
-      - key: SMTP_HOST
+      - key: EMAILJS_SERVICE_ID
         sync: false
-      - key: SMTP_PORT
-        value: "2525"
-      - key: SMTP_SECURE
-        value: "false"
-      - key: SMTP_USER
+      - key: EMAILJS_TEMPLATE_ID
         sync: false
-      - key: SMTP_PASSWORD
+      - key: EMAILJS_PUBLIC_KEY
         sync: false
-      - key: MAIL_FROM
+      - key: EMAILJS_PRIVATE_KEY
         sync: false

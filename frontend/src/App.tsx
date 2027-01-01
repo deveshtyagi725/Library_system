@@ -37,7 +37,7 @@ type ImmediateReminderResult = {
   skipped: number; skippedNoConsent: number; failed: number; whatsappConfigured: boolean; emailConfigured: boolean;
 };
 type ReminderRecord = {
-  _id: string; student?: { name: string; studentId?: string }; fee?: { period: string; amount: number; dueDate: string };
+  _id: string; student?: { name: string; studentId?: string }; recipientEmail?: string; fee?: { period: string; amount: number; dueDate: string };
   channel: "whatsapp" | "email"; status: "pending" | "sent" | "failed"; attemptedAt: string; sentAt?: string;
   error?: string; metaErrorCode?: number | null; metaHttpStatus?: number | null; metaErrorMessage?: string; providerMessageId?: string;
 };
@@ -566,7 +566,7 @@ function ReminderDeliveryReportPage() {
     </div>
     <div className="panel report-panel">
       <div className="panel-heading"><div><h2>Reminder attempt history</h2><p>Each row is one student, fee, channel, and idempotent request attempt.</p></div></div>
-      {error ? <div className="form-error">{error}</div> : reminders.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Fee period</th><th>Channel</th><th>Status</th><th>Attempted</th><th>Provider error</th><th>Actions</th></tr></thead><tbody>{reminders.map((reminder) => <tr key={reminder._id}><td>{reminder.student?.name || "Student record unavailable"}</td><td className="mono">{reminder.student?.studentId || "—"}</td><td>{reminder.fee?.period || "—"}</td><td>{reminder.channel === "whatsapp" ? "WhatsApp" : "Email"}</td><td><Status value={reminder.status.toUpperCase()} /></td><td>{date(reminder.attemptedAt)}</td><td>{reminder.metaErrorCode ? `Meta #${reminder.metaErrorCode}: ` : ""}{reminder.metaErrorMessage || reminder.error || "—"}</td><td><button className="table-action delete-action" title="Delete delivery record" aria-label="Delete delivery record" onClick={() => remove(reminder)}><Trash2 size={15} /></button></td></tr>)}</tbody></table></div> : <Empty title="No reminder attempts yet" text="Attempts will appear here after a scheduled or manual reminder run." />}
+      {error ? <div className="form-error">{error}</div> : reminders.length ? <div className="table-wrap"><table><thead><tr><th>Student</th><th>Student ID</th><th>Recipient</th><th>Fee period</th><th>Channel</th><th>Status</th><th>Attempted</th><th>Provider error</th><th>Actions</th></tr></thead><tbody>{reminders.map((reminder) => <tr key={reminder._id}><td>{reminder.student?.name || "Student record unavailable"}</td><td className="mono">{reminder.student?.studentId || "—"}</td><td>{reminder.channel === "email" ? reminder.recipientEmail || "—" : "—"}</td><td>{reminder.fee?.period || "—"}</td><td>{reminder.channel === "whatsapp" ? "WhatsApp" : "Email"}</td><td><Status value={reminder.status.toUpperCase()} /></td><td>{date(reminder.attemptedAt)}</td><td>{reminder.metaErrorCode ? `Meta #${reminder.metaErrorCode}: ` : ""}{reminder.metaErrorMessage || reminder.error || "—"}</td><td><button className="table-action delete-action" title="Delete delivery record" aria-label="Delete delivery record" onClick={() => remove(reminder)}><Trash2 size={15} /></button></td></tr>)}</tbody></table></div> : <Empty title="No reminder attempts yet" text="Attempts will appear here after a scheduled or manual reminder run." />}
     </div>
   </>;
 }
@@ -714,13 +714,13 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       <div className="panel-heading"><div><h2>Automatic fee reminders</h2><p>Choose the first send date; repeat every 3 days, at most 3 times per unpaid fee.</p></div><Clock3 size={19} className="muted-icon" /></div>
       <div className="reminder-integrations">
         <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configuration present" : "Setup required"}</span></div>
-        <div><strong>Email (SMTP)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configuration present" : "Setup required"}</span></div>
+        <div><strong>Email (EmailJS)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configuration present" : "Setup required"}</span></div>
       </div>
       <div className="integration-test-row">
         <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
           <Check size={15} /> {testingConnections ? "Testing connections…" : "Test provider connections"}
         </button>
-        <small>Checks backend SMTP credentials and connectivity; it does not send a message. On Render Free, use provider-supported port 2525 or a host that allows your SMTP port.</small>
+        <small>Checks EmailJS API host reachability and whether the four settings are present; it does not validate credentials or send an email.</small>
       </div>
       {connectionChecks && <div className="integration-test-results">
         <p className={connectionChecks.whatsapp.ok ? "integration-ready" : "integration-pending"}><strong>WhatsApp:</strong> {connectionChecks.whatsapp.message}</p>
