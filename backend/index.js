@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import { nextScheduledReminderAttempt } from "./reminder-schedule.js";
 import { isWhatsAppReminderEligible, normalizeWhatsAppRecipient } from "./reminder-delivery.js";
+import { smtpConnectionErrorMessage } from "./smtp-diagnostics.js";
 
 const app = express();
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
@@ -234,14 +235,14 @@ async function checkWhatsAppConnection(settings) {
 
 async function checkEmailConnection() {
   if (!reminderIntegrationStatus().emailConfigured) {
-    return { configured: false, ok: false, message: "Set SMTP_HOST, SMTP_PORT, and MAIL_FROM on the backend. Set both SMTP_USER and SMTP_PASSWORD if authentication is required." };
+    return { configured: false, ok: false, message: "Set SMTP_HOST, SMTP_PORT, SMTP_SECURE, and MAIL_FROM on the backend. Set both SMTP_USER and SMTP_PASSWORD if SMTP authentication is required." };
   }
   const transport = getMailTransport();
   try {
     await transport.verify();
     return { configured: true, ok: true, message: "SMTP server connection and authentication succeeded." };
   } catch (error) {
-    return { configured: true, ok: false, message: redactProviderSecrets(error?.message || "SMTP verification failed.") };
+    return { configured: true, ok: false, message: smtpConnectionErrorMessage(error, Number(process.env.SMTP_PORT || 587), redactProviderSecrets) };
   } finally {
     transport.close();
   }
@@ -252,6 +253,9 @@ function getMailTransport() {
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: process.env.SMTP_SECURE === "true",
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   };
   if (process.env.SMTP_USER && process.env.SMTP_PASSWORD) {
     options.auth = { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD };
@@ -429,7 +433,9 @@ async function deliverFeeReminder(fee, eventKey, channel, now, outstandingBalanc
     );
     return "sent";
   } catch (error) {
-    const message = String(error?.message || "Reminder delivery failed.").slice(0, 500);
+    const message = channel === "email"
+      ? smtpConnectionErrorMessage(error, Number(process.env.SMTP_PORT || 587), redactProviderSecrets)
+      : String(error?.message || "Reminder delivery failed.").slice(0, 500);
     await ReminderLog.updateOne(
       { _id: claim._id },
       {

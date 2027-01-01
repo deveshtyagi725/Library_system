@@ -720,7 +720,7 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
         <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
           <Check size={15} /> {testingConnections ? "Testing connections…" : "Test provider connections"}
         </button>
-        <small>Checks backend credentials and provider connectivity; it does not send messages.</small>
+        <small>Checks backend SMTP credentials and connectivity; it does not send a message. On Render Free, use provider-supported port 2525 or a host that allows your SMTP port.</small>
       </div>
       {connectionChecks && <div className="integration-test-results">
         <p className={connectionChecks.whatsapp.ok ? "integration-ready" : "integration-pending"}><strong>WhatsApp:</strong> {connectionChecks.whatsapp.message}</p>
