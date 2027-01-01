@@ -35,7 +35,10 @@ test("maps current student and fee data to EmailJS template parameters", () => {
   assert.equal(params.studentId, "BL-123");
   assert.equal(params.amount, "500");
   assert.equal(params.balance, "250");
+  assert.equal(params.due_amount, "250");
   assert.equal(params.dueDate, "1 Jan 2027");
+  assert.equal(params.due_date, "1 Jan 2027");
+  assert.equal(params.student_name, "Asha");
   assert.equal(params.libraryName, "Balaji Library");
   assert.equal(params.message, "Hello Asha,\nBalance due: ₹250");
   assert.match(params.message_html, /<br>/);
