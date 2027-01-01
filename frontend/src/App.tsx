@@ -30,6 +30,8 @@ type SettingsData = {
   emailReminderSubject: string; emailReminderBody: string;
 };
 type ReminderIntegrations = { whatsappConfigured: boolean; emailConfigured: boolean };
+type IntegrationCheck = { configured: boolean; ok: boolean; message: string };
+type IntegrationChecks = { whatsapp: IntegrationCheck; email: IntegrationCheck };
 type ImmediateReminderResult = {
   feesWithBalance: number; whatsappSent: number; emailSent: number; dashboardNotices: number;
   skipped: number; skippedNoConsent: number; failed: number; whatsappConfigured: boolean; emailConfigured: boolean;
@@ -606,6 +608,8 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [integrations, setIntegrations] = useState<ReminderIntegrations | null>(null);
   const [sendingNow, setSendingNow] = useState(false);
+  const [testingConnections, setTestingConnections] = useState(false);
+  const [connectionChecks, setConnectionChecks] = useState<IntegrationChecks | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { api<{ settings: SettingsData; integrations: ReminderIntegrations }>("/settings").then((d) => { setSettings(d.settings); setIntegrations(d.integrations); }).catch((e) => setError(e.message)); }, [refresh]);
   if (error) return <div className="form-error">{error}</div>;
@@ -654,6 +658,18 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
     } catch (err) { notify((err as Error).message); }
     finally { setSendingNow(false); }
   };
+  const testConnections = async () => {
+    setTestingConnections(true);
+    setConnectionChecks(null);
+    try {
+      const result = await api<IntegrationChecks>("/reminders/test-connections", { method: "POST" });
+      setConnectionChecks(result);
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setTestingConnections(false);
+    }
+  };
   const savePackage = async (index: number, field: string, value: string) => {
     const updated = settings.packages.map((p, i) => i === index ? { ...p, [field]: field === "price" ? Number(value) : value } : p);
     setSettings({ ...settings, packages: updated });
@@ -700,6 +716,16 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
         <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configuration present" : "Setup required"}</span></div>
         <div><strong>Email (SMTP)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configuration present" : "Setup required"}</span></div>
       </div>
+      <div className="integration-test-row">
+        <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
+          <Check size={15} /> {testingConnections ? "Testing connections…" : "Test provider connections"}
+        </button>
+        <small>Checks backend credentials and provider connectivity; it does not send messages.</small>
+      </div>
+      {connectionChecks && <div className="integration-test-results">
+        <p className={connectionChecks.whatsapp.ok ? "integration-ready" : "integration-pending"}><strong>WhatsApp:</strong> {connectionChecks.whatsapp.message}</p>
+        <p className={connectionChecks.email.ok ? "integration-ready" : "integration-pending"}><strong>Email:</strong> {connectionChecks.email.message}</p>
+      </div>}
       <div className="reminder-date-row">
         <label className="one-time-reminder">Reminder cycle start date
           <input name="oneTimeReminderDate" type="date" min={localDateInput()} value={settings.oneTimeReminderDate || ""} onChange={(event) => setSettings((current) => current ? { ...current, oneTimeReminderDate: event.target.value } : current)} />

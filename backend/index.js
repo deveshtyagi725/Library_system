@@ -198,10 +198,53 @@ async function generateMonthlyFeeRecords() {
 function reminderIntegrationStatus(settings) {
   const hasSmtpAuth = Boolean(process.env.SMTP_USER && process.env.SMTP_PASSWORD);
   const hasPartialSmtpAuth = Boolean(process.env.SMTP_USER || process.env.SMTP_PASSWORD) && !hasSmtpAuth;
+  const smtpPort = Number(process.env.SMTP_PORT || 587);
   return {
     whatsappConfigured: Boolean(process.env.META_WA_ACCESS_TOKEN && process.env.META_WA_PHONE_NUMBER_ID && (settings?.whatsappTemplateName || process.env.META_WA_TEMPLATE_NAME)),
-    emailConfigured: Boolean(process.env.SMTP_HOST && process.env.MAIL_FROM && !hasPartialSmtpAuth),
+    emailConfigured: Boolean(process.env.SMTP_HOST && process.env.MAIL_FROM && Number.isInteger(smtpPort) && smtpPort > 0 && smtpPort <= 65535 && !hasPartialSmtpAuth),
   };
+}
+
+function redactProviderSecrets(message) {
+  return [process.env.META_WA_ACCESS_TOKEN, process.env.META_WA_PHONE_NUMBER_ID, process.env.SMTP_PASSWORD]
+    .filter(Boolean)
+    .reduce((safeMessage, secret) => safeMessage.split(secret).join("[redacted]"), String(message || "Connection failed."))
+    .slice(0, 350);
+}
+
+async function checkWhatsAppConnection(settings) {
+  if (!reminderIntegrationStatus(settings).whatsappConfigured) {
+    return { configured: false, ok: false, message: "Set META_WA_ACCESS_TOKEN and META_WA_PHONE_NUMBER_ID on the backend, and configure an approved template." };
+  }
+  try {
+    const response = await fetch(
+      `https://graph.facebook.com/${process.env.META_WA_API_VERSION || "v23.0"}/${encodeURIComponent(process.env.META_WA_PHONE_NUMBER_ID)}?fields=id,display_phone_number,verified_name`,
+      { headers: { Authorization: `Bearer ${process.env.META_WA_ACCESS_TOKEN}` }, signal: AbortSignal.timeout(10000) },
+    );
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = Number.isInteger(body.error?.code) ? ` (code ${body.error.code})` : "";
+      return { configured: true, ok: false, message: redactProviderSecrets(body.error?.message || `Meta returned HTTP ${response.status}${code}.`) };
+    }
+    return { configured: true, ok: true, message: `Connected${body.verified_name ? ` as ${body.verified_name}` : ""}.` };
+  } catch (error) {
+    return { configured: true, ok: false, message: redactProviderSecrets(error?.message || "Could not reach Meta WhatsApp API.") };
+  }
+}
+
+async function checkEmailConnection() {
+  if (!reminderIntegrationStatus().emailConfigured) {
+    return { configured: false, ok: false, message: "Set SMTP_HOST, SMTP_PORT, and MAIL_FROM on the backend. Set both SMTP_USER and SMTP_PASSWORD if authentication is required." };
+  }
+  const transport = getMailTransport();
+  try {
+    await transport.verify();
+    return { configured: true, ok: true, message: "SMTP server connection and authentication succeeded." };
+  } catch (error) {
+    return { configured: true, ok: false, message: redactProviderSecrets(error?.message || "SMTP verification failed.") };
+  } finally {
+    transport.close();
+  }
 }
 
 function getMailTransport() {
@@ -804,6 +847,18 @@ app.post("/api/reminders/send-now", auth("admin"), async (req, res, next) => {
     }
     const settings = await Settings.findOne() || await Settings.create({});
     res.json(await sendImmediateFeeReminders(settings, new Date(), req.body.channels, idempotencyKey));
+  } catch (error) {
+    next(error);
+  }
+});
+app.post("/api/reminders/test-connections", auth("admin"), async (_req, res, next) => {
+  try {
+    const settings = await Settings.findOne() || await Settings.create({});
+    const [whatsapp, email] = await Promise.all([
+      checkWhatsAppConnection(settings),
+      checkEmailConnection(),
+    ]);
+    res.json({ whatsapp, email });
   } catch (error) {
     next(error);
   }

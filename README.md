@@ -81,3 +81,5 @@ Admins can edit email subject/body and the WhatsApp draft, approved template nam
 - Email: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and `MAIL_FROM`; set both `SMTP_USER` and `SMTP_PASSWORD` when the mail server requires authentication.
 
 Restart the API after changing `.env`, then enable the reminder channels in Settings. The status there indicates whether required environment values are present; it does not verify provider credentials or guarantee delivery. Keep the API process running for scheduled reminders.
+
+Use **Test provider connections** in Admin → Settings to check Meta token/phone-number access and SMTP reachability/authentication without sending a message. After a successful test, use **Send reminder now** to deliver to currently due unpaid/partial fees. Students must have an email address; WhatsApp additionally requires a valid number and recorded opt-in consent. Check Admin → **Reminder deliveries** for per-recipient provider errors and outcomes.
