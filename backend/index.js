@@ -543,7 +543,7 @@ app.post("/api/auth/login", async (req, res) => {
   res.json({ token, user: publicUser(user) });
 });
 app.get("/api/auth/me", auth(), (req, res) => res.json({ user: publicUser(req.user) }));
-app.patch("/api/auth/password", auth(), async (req, res) => {
+app.patch("/api/auth/password", auth("admin"), async (req, res) => {
   const { currentPassword, newPassword } = req.body;
   if (!await bcrypt.compare(String(currentPassword || ""), req.user.passwordHash)) return res.status(400).json({ error: "Current password is incorrect." });
   if (typeof newPassword !== "string" || newPassword.length < 12) return res.status(400).json({ error: "New password must contain at least 12 characters." });
@@ -551,18 +551,7 @@ app.patch("/api/auth/password", auth(), async (req, res) => {
   await req.user.save();
   res.json({ ok: true });
 });
-app.patch("/api/profile", auth("student"), async (req, res) => {
-  for (const key of ["name", "mobile", "whatsappNumber", "fatherName", "address", "emergencyContact"]) {
-    if (req.body[key] !== undefined) req.user[key] = String(req.body[key]).trim();
-  }
-  if (req.body.profilePhoto !== undefined) {
-    if (req.body.profilePhoto && !validProfilePhoto(req.body.profilePhoto)) return res.status(400).json({ error: "Choose a JPEG, PNG, or WebP photo under 10 MB." });
-    req.user.profilePhoto = req.body.profilePhoto;
-  }
-  if (!req.user.name || !req.user.mobile) return res.status(400).json({ error: "Name and mobile number are required." });
-  await req.user.save();
-  res.json({ user: publicUser(req.user) });
-});
+app.patch("/api/profile", auth("student"), (_req, res) => res.status(403).json({ error: "Student profiles are view-only. Contact library staff to request a change." }));
 
 app.get("/api/students", auth("admin"), async (req, res) => {
   const query = {};
@@ -794,6 +783,14 @@ app.patch("/api/seats/:number", auth("admin"), async (req, res) => {
   await Seat.findOneAndUpdate({ number: req.params.number }, { status: req.body.status }, { upsert: true, new: true });
   res.json({ ok: true });
 });
+app.delete("/api/seats/:number", auth("admin"), async (req, res) => {
+  if (await User.exists({ role: "student", seatNumber: req.params.number, membershipActive: true })) {
+    return res.status(409).json({ error: "An assigned seat cannot be deleted." });
+  }
+  const result = await Seat.deleteOne({ number: req.params.number, status: "reserved" });
+  if (!result.deletedCount) return res.status(404).json({ error: "Reserved seat not found." });
+  res.json({ ok: true });
+});
 
 app.get("/api/settings", auth("admin"), async (_req, res) => {
   const settings = await Settings.findOne() || await Settings.create({});
@@ -808,7 +805,15 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   ];
   const update = {};
   for (const key of allowed) if (req.body[key] !== undefined) update[key] = req.body[key];
-  if (update.packages && (!Array.isArray(update.packages) || update.packages.some((p) => !p.name || !Number.isFinite(Number(p.price)) || Number(p.price) < 0))) return res.status(400).json({ error: "Every package needs a name and a valid non-negative price." });
+  if (update.packages && (!Array.isArray(update.packages) || !update.packages.length || update.packages.some((p) => !p.name || !Number.isFinite(Number(p.price)) || Number(p.price) < 0))) return res.status(400).json({ error: "Keep at least one package; every package needs a name and a valid non-negative price." });
+  if (update.packages) {
+    const nextPackageNames = new Set(update.packages.map((pkg) => pkg.name));
+    const currentSettings = await Settings.findOne();
+    const removedPackageNames = (currentSettings?.packages || []).map((pkg) => pkg.name).filter((name) => !nextPackageNames.has(name));
+    if (removedPackageNames.length && await User.exists({ role: "student", packageName: { $in: removedPackageNames } })) {
+      return res.status(409).json({ error: "A package assigned to an existing student cannot be deleted. Reassign those students first." });
+    }
+  }
   for (const key of ["remindersEnabled", "whatsappRemindersEnabled", "emailRemindersEnabled"]) {
     if (update[key] !== undefined && typeof update[key] !== "boolean") return res.status(400).json({ error: "Reminder settings must be true or false." });
   }
@@ -872,11 +877,22 @@ app.patch("/api/admins/:id", auth("admin"), async (req, res) => {
   if (!admin) return res.status(404).json({ error: "Administrator not found." });
   res.json({ admin: publicUser(admin) });
 });
+app.delete("/api/admins/:id", auth("admin"), async (req, res) => {
+  if (req.params.id === req.user.id) return res.status(400).json({ error: "You cannot remove your own administrator account." });
+  const admin = await User.findOneAndUpdate({ _id: req.params.id, role: "admin" }, { active: false }, { new: true }).select("-passwordHash");
+  if (!admin) return res.status(404).json({ error: "Administrator not found." });
+  res.json({ admin: publicUser(admin) });
+});
 app.get("/api/notices", auth(), async (req, res) => res.json({ notices: await Notice.find(req.user.role === "admin" ? {} : { $or: [{ audience: "all" }, { student: req.user._id }] }).sort({ createdAt: -1 }) }));
 app.post("/api/notices", auth("admin"), async (req, res) => {
   const { title, message } = req.body;
   if (!title?.trim() || !message?.trim()) return res.status(400).json({ error: "Title and announcement are required." });
   res.status(201).json({ notice: await Notice.create({ title: title.trim(), message: message.trim() }) });
+});
+app.delete("/api/notices/:id", auth("admin"), async (req, res) => {
+  const notice = await Notice.findByIdAndDelete(req.params.id);
+  if (!notice) return res.status(404).json({ error: "Announcement not found." });
+  res.json({ ok: true });
 });
 
 app.use((err, _req, res, _next) => {
