@@ -103,7 +103,7 @@ const settingSchema = new mongoose.Schema({
   whatsappTemplateParameterFormat: { type: String, enum: ["positional", "named"], default: "positional" },
   whatsappTemplateDraft: {
     type: String,
-    default: "Hello {{name}}, reminder for your {{period}} Balaji Library fee of INR {{balance}}. Due date: {{dueDate}}. If you have already paid, please ignore this message.",
+    default: "Dear {{name}}, your monthly library membership ended on {{membershipEnd}}. Your outstanding library fee is ₹{{balance}}. Kindly clear your pending fee. If you have already paid, please ignore this message. Thank you.",
   },
   emailReminderSubject: { type: String, default: "Balaji Library fee reminder · {{period}}" },
   emailReminderBody: {
@@ -298,6 +298,7 @@ const reminderTemplateValues = (student, fee, balance, libraryName) => ({
   amount: String(fee.amount),
   balance: String(balance),
   dueDate: new Date(fee.dueDate).toLocaleDateString("en-IN"),
+  membershipEnd: new Date(student.membershipEnd || fee.dueDate).toLocaleDateString("en-IN"),
   libraryName,
 });
 const reminderTokens = /\{\{(name|studentId|period|amount|balance|dueDate|libraryName)\}\}/g;
@@ -483,7 +484,7 @@ async function sendOneTimeFeeReminder(settings, studentIds, channels, now, today
 
   const fees = studentIds.length
     ? await Fee.find({ student: { $in: studentIds }, dueDate: { $lt: new Date(today.getTime() + 86400000) } })
-      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive")
+      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive membershipEnd")
     : [];
   const eventPrefix = `scheduled:${scheduleKey}:attempt:`;
   const scheduledAt = scheduledReminderDateTime(scheduledDate, settings.oneTimeReminderTime || "09:00");
@@ -526,7 +527,7 @@ async function sendAutomaticFeeReminders() {
   const studentIds = await User.find({ role: "student", active: true, membershipActive: true }).distinct("_id");
   if (studentIds.length && !settings.oneTimeReminderDate) {
     const fees = await Fee.find({ student: { $in: studentIds }, dueDate: { $lt: dueCutoff } })
-      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive");
+      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive membershipEnd");
 
     for (const fee of fees) {
       if (!fee.student?.active || !fee.student.membershipActive) continue;
@@ -556,7 +557,7 @@ async function sendImmediateFeeReminders(settings, now, requestedChannels, idemp
   const studentIds = await User.find({ role: "student", active: true, membershipActive: true }).distinct("_id");
   const fees = studentIds.length
     ? await Fee.find({ student: { $in: studentIds }, dueDate: { $lt: new Date(today.getTime() + 86400000) } })
-      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive")
+      .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive membershipEnd")
     : [];
   const result = {
     feesWithBalance: 0,
@@ -1057,7 +1058,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
     try {
       buildWhatsAppTemplateParameters(
         templateDraft,
-        { name: "Student", studentId: "ID", period: "Month", amount: "500", balance: "500", dueDate: "Date", libraryName: "Library" },
+        { name: "Student", studentId: "ID", period: "Month", amount: "500", balance: "500", dueDate: "Date", membershipEnd: "Date", libraryName: "Library" },
         parameterFormat,
       );
     }

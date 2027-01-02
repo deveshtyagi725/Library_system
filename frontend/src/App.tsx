@@ -784,7 +784,7 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
           <label>Template language<input name="whatsappTemplateLanguage" defaultValue={settings.whatsappTemplateLanguage} required pattern="[a-z]{2,3}(_[A-Z]{2})?" placeholder="en or en_US" /><small>Enter the exact language code shown for the approved template.</small></label>
           <label>Template parameter format<select name="whatsappTemplateParameterFormat" defaultValue={settings.whatsappTemplateParameterFormat || "positional"}><option value="positional">Positional ({"{{1}}"}, {"{{2}}"}…)</option><option value="named">Named ({"{{student_name}}"}, {"{{due_amount}}"}…)</option></select></label>
           <label>Template draft<textarea name="whatsappTemplateDraft" defaultValue={settings.whatsappTemplateDraft} required maxLength={1024} rows={5} /></label>
-          <small>Available values include {"{{name}}"}, {"{{student_name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{due_amount}}"}, {"{{dueDate}}"}, {"{{due_date}}"}, and {"{{libraryName}}"}.</small>
+          <small>Available values include {"{{name}}"}, {"{{student_name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{due_amount}}"}, {"{{dueDate}}"}, {"{{due_date}}"}, {"{{membershipEnd}}"}, and {"{{libraryName}}"}.</small>
         </section>
         <section className="reminder-template">
           <h3>Email message template</h3>

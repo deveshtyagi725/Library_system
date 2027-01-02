@@ -62,11 +62,30 @@ test("maps named WhatsApp template fields to current student and outstanding-fee
 
 test("builds positional WhatsApp parameters in template order and rejects missing values", () => {
   assert.deepEqual(
-    buildWhatsAppTemplateParameters("{{name}} {{balance}}", { name: "Asha", balance: 250 }),
-    [{ type: "text", text: "Asha" }, { type: "text", text: "250" }],
+    buildWhatsAppTemplateParameters("{{name}} {{membershipEnd}} {{balance}}", {
+      name: "Asha", membershipEnd: "31 Jan 2027", balance: 250,
+    }),
+    [
+      { type: "text", text: "Asha" },
+      { type: "text", text: "31 Jan 2027" },
+      { type: "text", text: "250" },
+    ],
   );
   assert.throws(
     () => buildWhatsAppTemplateParameters("{{student_name}}", { name: "" }, "named"),
     /value for {{student_name}} is missing/,
   );
+});
+
+test("sends a repeated named placeholder only once but preserves positional occurrences", () => {
+  const template = "Dear {{student_name}}, Student Name: {{student_name}}. Balance: {{due_amount}}.";
+  const values = { name: "Asha", balance: 250 };
+  assert.deepEqual(buildWhatsAppTemplateParameters(template, values, "named"), [
+    { type: "text", parameter_name: "student_name", text: "Asha" },
+    { type: "text", parameter_name: "due_amount", text: "250" },
+  ]);
+  assert.deepEqual(buildWhatsAppTemplateParameters("{{name}} {{name}}", values), [
+    { type: "text", text: "Asha" },
+    { type: "text", text: "Asha" },
+  ]);
 });
