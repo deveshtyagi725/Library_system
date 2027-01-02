@@ -14,7 +14,6 @@ type User = {
   id: string; name: string; email?: string; mobile?: string; role: "admin" | "student"; active: boolean;
   studentId?: string; fatherName?: string; address?: string; emergencyContact?: string; packageName?: string;
   whatsappNumber?: string; whatsappReminderOptIn?: boolean; whatsappReminderOptInAt?: string;
-  whatsappAnnouncementOptIn?: boolean; whatsappAnnouncementOptInAt?: string;
   profilePhoto?: string; seatType?: "flexible" | "fixed";
   seatNumber?: string; monthlyFee?: number; membershipStart?: string; membershipEnd?: string; membershipActive?: boolean;
 };
@@ -29,14 +28,9 @@ type SettingsData = {
   oneTimeReminderDate?: string; oneTimeReminderTime?: string;
   whatsappTemplateName: string; whatsappTemplateLanguage: string; whatsappTemplateDraft: string;
   whatsappTemplateParameterFormat: "positional" | "named";
-  whatsappAnnouncementTemplateName: string; whatsappAnnouncementTemplateLanguage: string;
-  whatsappAnnouncementParameterFormat: "positional" | "named";
   emailReminderSubject: string; emailReminderBody: string;
 };
-type ReminderIntegrations = {
-  whatsappConfigured: boolean; emailConfigured: boolean;
-  announcementEmailConfigured: boolean; announcementWhatsAppConfigured: boolean;
-};
+type ReminderIntegrations = { whatsappConfigured: boolean; emailConfigured: boolean };
 type IntegrationCheck = { configured: boolean; ok: boolean; message: string };
 type IntegrationChecks = { whatsapp: IntegrationCheck; email: IntegrationCheck };
 type ImmediateReminderResult = {
@@ -49,12 +43,7 @@ type ReminderRecord = {
   channel: "whatsapp" | "email"; status: "pending" | "sent" | "failed"; attemptedAt: string; sentAt?: string;
   error?: string; metaErrorCode?: number | null; metaHttpStatus?: number | null; metaErrorMessage?: string; providerMessageId?: string;
 };
-type AnnouncementChannelSummary = {
-  configured: boolean; sent: number; failed: number; skipped: number; errors: string[];
-  skippedNoConsent?: number; skippedNoNumber?: number;
-};
-type AnnouncementDeliverySummary = { email: AnnouncementChannelSummary; whatsapp: AnnouncementChannelSummary };
-type Notice = { _id: string; title: string; message: string; createdAt: string; deliverySummary?: AnnouncementDeliverySummary };
+type Notice = { _id: string; title: string; message: string; createdAt: string };
 type Payment = { _id: string; amount: number; method: string; transactionId?: string; receiptNumber: string; paidAt: string; fee?: { period: string }; student?: { name: string; studentId: string } };
 
 const money = (value = 0) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
@@ -387,10 +376,31 @@ function StudentForm({ packages, onClose, onSave }: any) {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setError("");
     const raw: any = Object.fromEntries(new FormData(e.currentTarget));
-    try { await onSave({ ...raw, mobile: withIndiaCountryCode(raw.mobile), whatsappNumber: withIndiaCountryCode(raw.whatsappNumber), whatsappReminderOptIn: raw.whatsappReminderOptIn === "true", whatsappAnnouncementOptIn: raw.whatsappAnnouncementOptIn === "true", seatNumber: raw.seatNumber || "", profilePhoto: photoFile ? await optimizePhoto(photoFile) : photo }); }
+    try { await onSave({ ...raw, mobile: withIndiaCountryCode(raw.mobile), whatsappNumber: withIndiaCountryCode(raw.whatsappNumber), whatsappReminderOptIn: raw.whatsappReminderOptIn === "true", seatNumber: raw.seatNumber || "", profilePhoto: photoFile ? await optimizePhoto(photoFile) : photo }); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
-  return <><div className="modal-heading"><div><div className="eyebrow">NEW MEMBER</div><h2>Register a student</h2></div><button className="icon-btn" onClick={onClose}><X size={18} /></button></div><form className="form-stack modal-form" onSubmit={submit}><div className="form-grid"><PhotoPicker value={photo} onChange={(file) => { setPhotoFile(file); if (!file) setPhoto(""); }} /><label>Student name<input name="name" required /></label><label>Father’s name<input name="fatherName" required /></label><label>Mobile number<span className="phone-number-input"><span className="phone-country-code">+91</span><input name="mobile" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" maxLength={10} placeholder="9876543210" title="Enter a 10-digit Indian number; +91 is added automatically." required /></span><small>Enter 10 digits; country code +91 is added.</small></label><label>WhatsApp number<span className="phone-number-input"><span className="phone-country-code">+91</span><input name="whatsappNumber" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" maxLength={10} placeholder="9876543210" title="Enter a 10-digit Indian number; +91 is added automatically." required /></span><small>Enter 10 digits; country code +91 is added.</small></label><label>Email address<input name="email" type="email" required /></label><label className="reminder-option full-field"><input name="whatsappReminderOptIn" type="checkbox" value="true" /><span><strong>WhatsApp fee reminder consent confirmed</strong><small>Check only after the student has agreed to receive fee reminders.</small></span></label><label className="reminder-option full-field"><input name="whatsappAnnouncementOptIn" type="checkbox" value="true" /><span><strong>WhatsApp announcement consent confirmed</strong><small>Separate consent for library announcements; leave unchecked unless the student agreed.</small></span></label><label>Temporary password<input name="password" type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} autoComplete="new-password" placeholder="4-digit PIN" title="Enter exactly 4 digits." required /><small>Exactly 4 digits (less secure; easy to guess).</small></label><label className="full-field">Full address<input name="address" required /></label><MembershipFields packages={packages} onSeatTypeChange={setSeatType} /><label>Seat number<input name="seatNumber" required={seatType === "fixed"} placeholder="Required for a fixed seat, e.g. S04" /></label><label>Joining date<input name="membershipStart" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label></div>{error && <div className="form-error"><AlertCircle size={16} />{error}</div>}<div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Registering…" : "Register student"}</button></div><div className="form-hint">A unique Student ID and the first monthly fee record are created on registration. No payment is marked until recorded.</div></form></>;
+  return <>
+    <div className="modal-heading"><div><div className="eyebrow">NEW MEMBER</div><h2>Register a student</h2></div><button className="icon-btn" onClick={onClose}><X size={18} /></button></div>
+    <form className="form-stack modal-form" onSubmit={submit}>
+      <div className="form-grid">
+        <PhotoPicker value={photo} onChange={(file) => { setPhotoFile(file); if (!file) setPhoto(""); }} />
+        <label>Student name<input name="name" required /></label>
+        <label>Father’s name<input name="fatherName" required /></label>
+        <label>Mobile number<span className="phone-number-input"><span className="phone-country-code">+91</span><input name="mobile" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" maxLength={10} placeholder="9876543210" title="Enter a 10-digit Indian number; +91 is added automatically." required /></span><small>Enter 10 digits; country code +91 is added.</small></label>
+        <label>WhatsApp number<span className="phone-number-input"><span className="phone-country-code">+91</span><input name="whatsappNumber" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" maxLength={10} placeholder="9876543210" title="Enter a 10-digit Indian number; +91 is added automatically." required /></span><small>Enter 10 digits; country code +91 is added.</small></label>
+        <label>Email address<input name="email" type="email" required /></label>
+        <label className="reminder-option full-field"><input name="whatsappReminderOptIn" type="checkbox" value="true" /><span><strong>WhatsApp fee reminder consent confirmed</strong><small>Check only after the student has agreed to receive fee reminders.</small></span></label>
+        <label>Temporary password<input name="password" type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} autoComplete="new-password" placeholder="4-digit PIN" title="Enter exactly 4 digits." required /><small>Exactly 4 digits (less secure; easy to guess).</small></label>
+        <label className="full-field">Full address<input name="address" required /></label>
+        <MembershipFields packages={packages} onSeatTypeChange={setSeatType} />
+        <label>Seat number<input name="seatNumber" required={seatType === "fixed"} placeholder="Required for a fixed seat, e.g. S04" /></label>
+        <label>Joining date<input name="membershipStart" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required /></label>
+      </div>
+      {error && <div className="form-error"><AlertCircle size={16} />{error}</div>}
+      <div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Registering…" : "Register student"}</button></div>
+      <div className="form-hint">A unique Student ID and the first monthly fee record are created on registration. No payment is marked until recorded.</div>
+    </form>
+  </>;
 }
 function StudentEditForm({ student, packages, onClose, onSave }: any) {
   const [busy, setBusy] = useState(false);
@@ -401,7 +411,7 @@ function StudentEditForm({ student, packages, onClose, onSave }: any) {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setBusy(true); setError("");
     const raw: any = Object.fromEntries(new FormData(e.currentTarget));
-    try { await onSave({ ...raw, profilePhoto: photoFile ? await optimizePhoto(photoFile) : photo, membershipActive: raw.membershipActive === "true", whatsappReminderOptIn: raw.whatsappReminderOptIn === "true", whatsappAnnouncementOptIn: raw.whatsappAnnouncementOptIn === "true" }); }
+    try { await onSave({ ...raw, profilePhoto: photoFile ? await optimizePhoto(photoFile) : photo, membershipActive: raw.membershipActive === "true", whatsappReminderOptIn: raw.whatsappReminderOptIn === "true" }); }
     catch (err) { setError((err as Error).message); }
     finally { setBusy(false); }
   }
@@ -416,7 +426,6 @@ function StudentEditForm({ student, packages, onClose, onSave }: any) {
         <label>WhatsApp number<input name="whatsappNumber" type="tel" defaultValue={student.whatsappNumber} required /></label>
         <label>Email address<input name="email" type="email" defaultValue={student.email} required /></label>
         <label className="reminder-option full-field"><input name="whatsappReminderOptIn" type="checkbox" value="true" defaultChecked={student.whatsappReminderOptIn === true} /><span><strong>WhatsApp fee reminder consent confirmed</strong><small>Enable only after valid student consent is on file.{student.whatsappReminderOptInAt ? ` Recorded ${date(student.whatsappReminderOptInAt)}.` : ""}</small></span></label>
-        <label className="reminder-option full-field"><input name="whatsappAnnouncementOptIn" type="checkbox" value="true" defaultChecked={student.whatsappAnnouncementOptIn === true} /><span><strong>WhatsApp announcement consent confirmed</strong><small>Separate consent for library announcements.{student.whatsappAnnouncementOptInAt ? ` Recorded ${date(student.whatsappAnnouncementOptInAt)}.` : ""}</small></span></label>
         <MembershipFields packages={packages} initialPackage={student.packageName} onSeatTypeChange={setSeatType} />
         <label>Seat number<input name="seatNumber" defaultValue={student.seatNumber} required={seatType === "fixed"} placeholder="Required for a fixed seat" /></label>
         <label>Membership status<select name="membershipActive" defaultValue={String(student.membershipActive)}><option value="true">Active</option><option value="false">Inactive</option></select></label>
@@ -621,24 +630,19 @@ function AnnouncementsPage({ user, refresh, notify }: any) {
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const form = e.currentTarget; const raw = Object.fromEntries(new FormData(form));
     try {
-      const result = await api<{ deliverySummary: AnnouncementDeliverySummary }>("/notices", { method: "POST", body: JSON.stringify(raw) });
+      await api("/notices", { method: "POST", body: JSON.stringify(raw) });
       form.reset();
-      const summary = result.deliverySummary;
-      const deliveryText = (channel: AnnouncementChannelSummary) => channel.configured
-        ? `${channel.sent} sent, ${channel.failed} failed, ${channel.skipped} skipped`
-        : "template not configured";
-      const firstError = summary.email.errors[0] || summary.whatsapp.errors[0];
-      notify(`Announcement published to the portal. Email: ${deliveryText(summary.email)}; WhatsApp: ${deliveryText(summary.whatsapp)}.${firstError ? ` ${firstError}` : ""}`);
+      notify("Announcement published to the student portal.");
       load();
     } catch (err) { notify((err as Error).message); }
   };
   const remove = async (notice: Notice) => {
-    if (!window.confirm(`Delete "${notice.title}" from student dashboards? Messages already sent by email or WhatsApp cannot be recalled.`)) return;
+    if (!window.confirm(`Delete "${notice.title}" from student dashboards?`)) return;
     try { await api(`/notices/${notice._id}`, { method: "DELETE" }); notify("Announcement deleted."); load(); }
     catch (err) { notify((err as Error).message); }
   };
   const removeAll = async () => {
-    if (!window.confirm("Delete all announcements from student dashboards? This cannot recall any email or WhatsApp messages already sent.")) return;
+    if (!window.confirm("Delete all announcements from student dashboards?")) return;
     try {
       const result = await api<{ deleted: number }>("/notices", { method: "DELETE" });
       notify(`${result.deleted} announcements deleted.`);
@@ -649,25 +653,18 @@ function AnnouncementsPage({ user, refresh, notify }: any) {
     <SectionHeading
       eyebrow="LIBRARY BULLETIN"
       title="Announcements"
-      description={user.role === "admin" ? "Publish to student dashboards and send through configured email and WhatsApp templates." : "Important updates from your library."}
+      description={user.role === "admin" ? "Share important updates with all library members in the student portal." : "Important updates from your library."}
       action={user.role === "admin" ? <button className="btn btn-secondary" onClick={removeAll}>Delete all announcements</button> : undefined}
     />
     {user.role === "admin" && <form className="panel announcement-form" onSubmit={create}>
-      <div><h2>Publish an update</h2><p>Visible in the student portal. External messages use separate approved announcement templates; WhatsApp requires recorded student consent.</p></div>
+      <div><h2>Publish an update</h2><p>Visible to active library members in the student portal.</p></div>
       <input name="title" placeholder="Announcement title" required maxLength={120} />
       <textarea name="message" rows={3} placeholder="Write your update…" required maxLength={900} />
       <button className="btn btn-primary"><Send size={16} /> Publish announcement</button>
     </form>}
     <div className="notice-feed">{notices.length ? notices.map((n) => <article className="panel feed-item" key={n._id}>
       <div className="feed-icon"><Bell size={19} /></div>
-      <div><h2>{n.title}</h2><p>{n.message}</p><small>{date(n.createdAt)}</small>
-        {user.role === "admin" && n.deliverySummary && <small className="announcement-delivery-summary">
-          Email: {n.deliverySummary.email.configured ? `${n.deliverySummary.email.sent} sent · ${n.deliverySummary.email.failed} failed · ${n.deliverySummary.email.skipped} skipped` : "template not configured"};{" "}
-          WhatsApp: {n.deliverySummary.whatsapp.configured ? `${n.deliverySummary.whatsapp.sent} sent · ${n.deliverySummary.whatsapp.failed} failed · ${n.deliverySummary.whatsapp.skipped} skipped` : "template not configured"}
-          {n.deliverySummary.email.errors[0] && <span> Email detail: {n.deliverySummary.email.errors[0]}</span>}
-          {n.deliverySummary.whatsapp.errors[0] && <span> WhatsApp detail: {n.deliverySummary.whatsapp.errors[0]}</span>}
-        </small>}
-      </div>
+      <div><h2>{n.title}</h2><p>{n.message}</p><small>{date(n.createdAt)}</small></div>
       {user.role === "admin" && <button className="table-action delete-action notice-delete" title="Delete announcement" aria-label="Delete announcement" onClick={() => remove(n)}><Trash2 size={15} /></button>}
     </article>) : <div className="panel"><Empty title="No announcements yet" text="New library updates will appear here." /></div>}</div>
   </>;
@@ -725,9 +722,6 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       whatsappTemplateLanguage: String(formData.get("whatsappTemplateLanguage") || ""),
       whatsappTemplateDraft: String(formData.get("whatsappTemplateDraft") || ""),
       whatsappTemplateParameterFormat: String(formData.get("whatsappTemplateParameterFormat") || "positional") as "positional" | "named",
-      whatsappAnnouncementTemplateName: String(formData.get("whatsappAnnouncementTemplateName") || ""),
-      whatsappAnnouncementTemplateLanguage: String(formData.get("whatsappAnnouncementTemplateLanguage") || ""),
-      whatsappAnnouncementParameterFormat: String(formData.get("whatsappAnnouncementParameterFormat") || "positional") as "positional" | "named",
       emailReminderSubject: String(formData.get("emailReminderSubject") || ""),
       emailReminderBody: String(formData.get("emailReminderBody") || ""),
     };
@@ -824,12 +818,10 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       <div className="settings-submit"><span>Changing a package does not create or alter past payment records.</span><button className="btn btn-primary" onClick={() => savePackages()}>Save packages</button></div>
     </div>
     <form className="panel settings-panel" onSubmit={saveReminders}>
-      <div className="panel-heading"><div><h2>Reminders & messaging</h2><p>Fee reminders repeat every three days until paid; announcement templates are configured separately below.</p></div><Clock3 size={19} className="muted-icon" /></div>
+      <div className="panel-heading"><div><h2>Automatic fee reminders</h2><p>Choose the first send date and time; repeat every 3 days until each fee is paid.</p></div><Clock3 size={19} className="muted-icon" /></div>
       <div className="reminder-integrations">
         <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configured" : "Setup required"} · {settings.whatsappRemindersEnabled ? "Enabled" : "Disabled"}</span></div>
         <div><strong>Email (EmailJS)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configured" : "Setup required"} · {settings.emailRemindersEnabled ? "Enabled" : "Disabled"}</span></div>
-        <div><strong>Announcement email</strong><span className={integrations?.announcementEmailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.announcementEmailConfigured ? "Template configured" : "Set EMAILJS_ANNOUNCEMENT_TEMPLATE_ID in Render"}</span></div>
-        <div><strong>Announcement WhatsApp</strong><span className={integrations?.announcementWhatsAppConfigured ? "integration-ready" : "integration-pending"}>{integrations?.announcementWhatsAppConfigured ? "Template configured" : "Approved template setup required"}</span></div>
       </div>
       <div className="integration-test-row">
         <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
@@ -881,19 +873,6 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
           <label>Email subject<input name="emailReminderSubject" defaultValue={settings.emailReminderSubject} required maxLength={200} /></label>
           <label>Email message<textarea name="emailReminderBody" defaultValue={settings.emailReminderBody} required maxLength={5000} rows={7} /></label>
           <small>Supported email placeholders: {"{{name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{dueDate}}"}, and {"{{libraryName}}"}.</small>
-        </section>
-        <section className="reminder-template">
-          <h3>Separate WhatsApp announcement template</h3>
-          <p>Announcement delivery does not use or change the fee-reminder template. Create and approve a Meta template with four values: student name, title, message, and library name.</p>
-          <label>Approved announcement template name<input name="whatsappAnnouncementTemplateName" defaultValue={settings.whatsappAnnouncementTemplateName} maxLength={512} pattern="[a-z0-9_]*" placeholder="balaji_library_announcement" /></label>
-          <label>Announcement template language<input name="whatsappAnnouncementTemplateLanguage" defaultValue={settings.whatsappAnnouncementTemplateLanguage} pattern="[a-z]{2,3}(_[A-Z]{2})?" placeholder="en or en_US" /></label>
-          <label>Announcement parameter format<select name="whatsappAnnouncementParameterFormat" defaultValue={settings.whatsappAnnouncementParameterFormat || "positional"}><option value="positional">Positional ({"{{1}}"} through {"{{4}}"})</option><option value="named">Named variables</option></select></label>
-          <small>Positional order: {"{{1}}"} student name, {"{{2}}"} title, {"{{3}}"} message, {"{{4}}"} library name. Named order uses student_name, announcement_title, announcement_message, library_name.</small>
-        </section>
-        <section className="reminder-template">
-          <h3>Separate EmailJS announcement template</h3>
-          <p>Use your existing EmailJS service and credentials, but create a new template and set its ID as EMAILJS_ANNOUNCEMENT_TEMPLATE_ID in Render.</p>
-          <small>Template parameters: to_email, student_name, announcement_title, announcement_message, library_name. The existing fee-reminder template remains unchanged.</small>
         </section>
       </div>
       <div className="reminder-options">
