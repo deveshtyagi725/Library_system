@@ -106,20 +106,15 @@ export function createEmailJsSender({
   let nextRequestAt = 0;
   let queue = Promise.resolve();
 
-  async function send(templateParams) {
-    if (!isConfigured(config)) throw new Error("EmailJS is not configured. Set all four EMAILJS_* backend environment variables.");
+  async function send(templateParams, templateIdOverride) {
+    const templateId = String(templateIdOverride || config.templateId || "").trim();
+    const senderConfigured = ["serviceId", "publicKey", "privateKey"].every((key) =>
+      typeof config[key] === "string" && config[key].trim())
+      && Boolean(templateId);
+    if (!senderConfigured) throw new Error("EmailJS is not configured. Set the service ID, public/private keys, and template ID on the backend.");
     const params = cleanTemplateParams(templateParams);
     if (!isValidEmailAddress(params.to_email || params.email || params.recipient_email)) {
       throw new Error("EmailJS template parameters need a valid to_email recipient.");
-    }
-    if (!params.name && !params.studentName && !params.student_name) {
-      throw new Error("EmailJS template parameters need a student name.");
-    }
-    if (!params.balance && !params.pending_amount) {
-      throw new Error("EmailJS template parameters need the outstanding fee balance.");
-    }
-    if (!params.dueDate && !params.due_date) {
-      throw new Error("EmailJS template parameters need the fee due date.");
     }
 
     const run = async () => {
@@ -134,7 +129,7 @@ export function createEmailJsSender({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             service_id: config.serviceId,
-            template_id: config.templateId,
+            template_id: templateId,
             user_id: config.publicKey,
             accessToken: config.privateKey,
             template_params: params,

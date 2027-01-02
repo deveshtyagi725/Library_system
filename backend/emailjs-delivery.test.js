@@ -126,3 +126,17 @@ test("serializes bulk messages with at least one second between requests", async
   await Promise.all([sender.send(params), sender.send(params), sender.send(params)]);
   assert.deepEqual(starts, [0, 1000, 2000]);
 });
+
+test("sends a separate non-reminder template through the same serialized EmailJS sender", async () => {
+  const sender = createEmailJsSender({
+    config,
+    sleep: async () => {},
+    fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.template_id, "announcement-template");
+      assert.deepEqual(payload.template_params, { to_email: "asha@example.test", announcement_title: "Hours" });
+      return fakeResponse(200);
+    },
+  });
+  await sender.send({ to_email: "asha@example.test", announcement_title: "Hours" }, "announcement-template");
+});

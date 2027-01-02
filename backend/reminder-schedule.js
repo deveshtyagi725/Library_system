@@ -1,11 +1,9 @@
 const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
 
-export function nextScheduledReminderAttempt(startDate, successfulSendDates, now) {
-  const latestSend = successfulSendDates.length
-    ? Math.max(...successfulSendDates.map((value) => new Date(value).getTime()))
-    : new Date(startDate).getTime();
-  const eligibleAt = successfulSendDates.length ? latestSend + THREE_DAYS_MS : latestSend;
-  return now.getTime() >= eligibleAt ? successfulSendDates.length + 1 : null;
+export function nextScheduledReminderAttempt(startDate, now) {
+  const firstAttemptAt = new Date(startDate).getTime();
+  if (now.getTime() < firstAttemptAt) return null;
+  return Math.floor((now.getTime() - firstAttemptAt) / THREE_DAYS_MS) + 1;
 }
 
 export function scheduledReminderDateTime(date, time) {

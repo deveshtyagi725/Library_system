@@ -7,6 +7,12 @@ import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import {
+  announcementExpiresAt,
+  buildAnnouncementEmailTemplateParams,
+  buildAnnouncementWhatsAppParameters,
+  hasWhatsAppAnnouncementConsent,
+} from "./announcement-delivery.js";
+import {
   dateKeyInTimeZone,
   nextScheduledReminderAttempt,
   scheduledReminderDateTime,
@@ -43,6 +49,8 @@ const userSchema = new mongoose.Schema({
   whatsappNumber: { type: String, trim: true },
   whatsappReminderOptIn: { type: Boolean, default: false },
   whatsappReminderOptInAt: Date,
+  whatsappAnnouncementOptIn: { type: Boolean, default: false },
+  whatsappAnnouncementOptInAt: Date,
   profilePhoto: { type: String, maxlength: 600000 },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ["admin", "student"], required: true },
@@ -101,6 +109,9 @@ const settingSchema = new mongoose.Schema({
   whatsappTemplateName: { type: String, default: () => process.env.META_WA_TEMPLATE_NAME || "balaji_library_fee_reminder" },
   whatsappTemplateLanguage: { type: String, default: () => process.env.META_WA_TEMPLATE_LANGUAGE || "en_US" },
   whatsappTemplateParameterFormat: { type: String, enum: ["positional", "named"], default: "positional" },
+  whatsappAnnouncementTemplateName: { type: String, default: () => process.env.META_WA_ANNOUNCEMENT_TEMPLATE_NAME || "" },
+  whatsappAnnouncementTemplateLanguage: { type: String, default: () => process.env.META_WA_ANNOUNCEMENT_TEMPLATE_LANGUAGE || "en" },
+  whatsappAnnouncementParameterFormat: { type: String, enum: ["positional", "named"], default: "positional" },
   whatsappTemplateDraft: {
     type: String,
     default: "Dear {{1}},\n\nThis is a second reminder regarding your pending library fee.\n\nYour monthly library membership ended on {{2}}.\n\nYour outstanding library fee is ₹{{3}}.\n\nKindly clear your pending fee.\n\nIf you have already paid, please ignore this message.\n\nThank you.",
@@ -118,10 +129,22 @@ const settingSchema = new mongoose.Schema({
 const noticeSchema = new mongoose.Schema({
   title: { type: String, required: true },
   message: { type: String, required: true },
+  kind: { type: String, enum: ["announcement", "fee-reminder"], default: "announcement" },
   audience: { type: String, enum: ["all", "admin", "student"], default: "all" },
   student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee" },
+  expiresAt: Date,
+  deliverySummary: {
+    email: {
+      configured: Boolean, sent: Number, failed: Number, skipped: Number, errors: [String],
+    },
+    whatsapp: {
+      configured: Boolean, sent: Number, failed: Number, skipped: Number, skippedNoConsent: Number,
+      skippedNoNumber: Number, errors: [String],
+    },
+  },
 }, { timestamps: true });
+noticeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const reminderLogSchema = new mongoose.Schema({
   fee: { type: mongoose.Schema.Types.ObjectId, ref: "Fee", required: true },
   student: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
@@ -153,6 +176,58 @@ const Settings = mongoose.model("Settings", settingSchema);
 const Notice = mongoose.model("Notice", noticeSchema);
 const ReminderLog = mongoose.model("ReminderLog", reminderLogSchema);
 const ReminderSuppression = mongoose.model("ReminderSuppression", reminderSuppressionSchema);
+const announcementNoticeFilter = () => ({
+  $or: [
+    { kind: "announcement" },
+    { kind: { $exists: false }, audience: "all" },
+  ],
+});
+const REMINDER_HISTORY_RETENTION_MS = 5 * 24 * 60 * 60 * 1000;
+
+async function preserveReminderSuppressions(reminders) {
+  if (!reminders.length) return;
+  await ReminderSuppression.bulkWrite(reminders.map((reminder) => ({
+    updateOne: {
+      filter: { fee: reminder.fee, eventKey: reminder.eventKey, channel: reminder.channel },
+      update: { $setOnInsert: { fee: reminder.fee, eventKey: reminder.eventKey, channel: reminder.channel } },
+      upsert: true,
+    },
+  })), { ordered: false });
+}
+
+async function expireLegacyAnnouncements() {
+  const legacyAnnouncements = await Notice.find({
+    $and: [announcementNoticeFilter(), { expiresAt: { $exists: false } }],
+  }).select("_id createdAt").lean();
+  if (!legacyAnnouncements.length) return;
+  await Notice.bulkWrite(legacyAnnouncements.map((notice) => {
+    const createdAt = notice.createdAt || new Date();
+    return {
+      updateOne: {
+        filter: { _id: notice._id, expiresAt: { $exists: false } },
+        update: {
+          $set: { kind: "announcement", expiresAt: announcementExpiresAt(createdAt) },
+        },
+      },
+    };
+  }), { ordered: false });
+}
+
+async function pruneExpiredHistory(now = new Date()) {
+  await Notice.deleteMany({ kind: "announcement", expiresAt: { $lte: now } });
+  const cutoff = new Date(now.getTime() - REMINDER_HISTORY_RETENTION_MS);
+  const reminders = await ReminderLog.find({
+    attemptedAt: { $lte: cutoff },
+    status: { $in: ["pending", "sent", "failed"] },
+  }).select("_id fee eventKey channel").lean();
+  if (!reminders.length) return 0;
+  await preserveReminderSuppressions(reminders);
+  const result = await ReminderLog.deleteMany({
+    _id: { $in: reminders.map((reminder) => reminder._id) },
+    status: { $in: ["pending", "sent", "failed"] },
+  });
+  return result.deletedCount || 0;
+}
 
 function auth(requiredRole) {
   return async (req, res, next) => {
@@ -174,7 +249,8 @@ function auth(requiredRole) {
 const publicUser = (user) => ({
   id: user.id, name: user.name, email: user.email, mobile: user.mobile, role: user.role,
   whatsappNumber: user.whatsappNumber, whatsappReminderOptIn: user.whatsappReminderOptIn,
-  whatsappReminderOptInAt: user.whatsappReminderOptInAt, profilePhoto: user.profilePhoto, seatType: user.seatType,
+  whatsappReminderOptInAt: user.whatsappReminderOptInAt, whatsappAnnouncementOptIn: user.whatsappAnnouncementOptIn,
+  whatsappAnnouncementOptInAt: user.whatsappAnnouncementOptInAt, profilePhoto: user.profilePhoto, seatType: user.seatType,
   active: user.active, studentId: user.studentId, fatherName: user.fatherName, address: user.address,
   emergencyContact: user.emergencyContact, packageName: user.packageName, seatNumber: user.seatNumber,
   monthlyFee: user.monthlyFee, membershipStart: user.membershipStart, membershipEnd: user.membershipEnd,
@@ -222,9 +298,14 @@ async function generateMonthlyFeeRecords() {
 }
 
 function reminderIntegrationStatus(settings) {
+  const announcementEmailTemplateId = String(process.env.EMAILJS_ANNOUNCEMENT_TEMPLATE_ID || "").trim();
+  const announcementWhatsAppTemplateName = settings?.whatsappAnnouncementTemplateName
+    || process.env.META_WA_ANNOUNCEMENT_TEMPLATE_NAME;
   return {
     whatsappConfigured: Boolean(process.env.META_WA_ACCESS_TOKEN && process.env.META_WA_PHONE_NUMBER_ID && (settings?.whatsappTemplateName || process.env.META_WA_TEMPLATE_NAME)),
     emailConfigured: Boolean(emailJsConfig.serviceId && emailJsConfig.templateId && emailJsConfig.publicKey && emailJsConfig.privateKey),
+    announcementEmailConfigured: Boolean(emailJsConfig.serviceId && emailJsConfig.publicKey && emailJsConfig.privateKey && announcementEmailTemplateId),
+    announcementWhatsAppConfigured: Boolean(process.env.META_WA_ACCESS_TOKEN && process.env.META_WA_PHONE_NUMBER_ID && announcementWhatsAppTemplateName),
   };
 }
 
@@ -380,6 +461,118 @@ async function sendEmailReminder(student, fee, balance, settings) {
   return emailJsSender.send(templateParams);
 }
 
+async function sendWhatsAppAnnouncement(student, title, message, settings) {
+  const countryCode = String(process.env.META_WA_DEFAULT_COUNTRY_CODE || "91").replace(/\D/g, "");
+  const recipient = normalizeWhatsAppRecipient(student.whatsappNumber, countryCode);
+  const parameters = buildAnnouncementWhatsAppParameters({
+    student,
+    title,
+    message,
+    libraryName: settings.libraryName,
+  }, settings.whatsappAnnouncementParameterFormat || "positional");
+  const response = await fetch(`https://graph.facebook.com/${process.env.META_WA_API_VERSION || "v23.0"}/${encodeURIComponent(process.env.META_WA_PHONE_NUMBER_ID)}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.META_WA_ACCESS_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to: recipient,
+      type: "template",
+      template: {
+        name: settings.whatsappAnnouncementTemplateName || process.env.META_WA_ANNOUNCEMENT_TEMPLATE_NAME,
+        language: { code: settings.whatsappAnnouncementTemplateLanguage || process.env.META_WA_ANNOUNCEMENT_TEMPLATE_LANGUAGE || "en" },
+        components: [{ type: "body", parameters }],
+      },
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const metaErrorCode = Number.isInteger(body.error?.code) ? body.error.code : null;
+    const detail = String(body.error?.message || "Unknown provider error.");
+    const safeDetail = [process.env.META_WA_ACCESS_TOKEN, process.env.META_WA_PHONE_NUMBER_ID, recipient]
+      .filter(Boolean)
+      .reduce((safeMessage, value) => safeMessage.split(value).join("[redacted]"), detail)
+      .slice(0, 350);
+    throw new Error(`Meta WhatsApp API returned HTTP ${response.status}${metaErrorCode ? ` (code ${metaErrorCode})` : ""}: ${safeDetail}`);
+  }
+  return body.messages?.[0]?.id || "";
+}
+
+async function deliverAnnouncement(notice, settings) {
+  const students = await User.find({ role: "student", active: true, membershipActive: true })
+    .select("name email whatsappNumber whatsappAnnouncementOptIn");
+  const integrations = reminderIntegrationStatus(settings);
+  const email = {
+    configured: integrations.announcementEmailConfigured, sent: 0, failed: 0, skipped: 0, errors: [],
+  };
+  const whatsapp = {
+    configured: integrations.announcementWhatsAppConfigured, sent: 0, failed: 0, skipped: 0,
+    skippedNoConsent: 0, skippedNoNumber: 0, errors: [],
+  };
+  const emailTemplateId = String(process.env.EMAILJS_ANNOUNCEMENT_TEMPLATE_ID || "").trim();
+  const recordError = (channel, error) => {
+    if (channel.errors.length >= 5) return;
+    const message = redactProviderSecrets(error?.message || "Provider request failed.");
+    channel.errors.push(message);
+  };
+
+  if (!email.configured) {
+    email.skipped = students.length;
+    email.errors.push("Announcement EmailJS template is not configured.");
+  }
+  if (!whatsapp.configured) {
+    whatsapp.skipped = students.length;
+    whatsapp.errors.push("Approved WhatsApp announcement template is not configured.");
+  }
+
+  for (const student of students) {
+    if (email.configured) {
+      if (!isValidEmailAddress(student.email)) {
+        email.skipped++;
+      } else {
+        try {
+          const templateParams = buildAnnouncementEmailTemplateParams({
+            student,
+            title: notice.title,
+            message: notice.message,
+            libraryName: settings.libraryName,
+          });
+          await emailJsSender.send(templateParams, emailTemplateId);
+          email.sent++;
+        } catch (error) {
+          email.failed++;
+          recordError(email, error);
+        }
+      }
+    }
+
+    if (whatsapp.configured) {
+      if (!hasWhatsAppAnnouncementConsent(student)) {
+        whatsapp.skipped++;
+        whatsapp.skippedNoConsent++;
+      } else if (!student.whatsappNumber) {
+        whatsapp.skipped++;
+        whatsapp.skippedNoNumber++;
+      } else {
+        try {
+          await sendWhatsAppAnnouncement(student, notice.title, notice.message, settings);
+          whatsapp.sent++;
+        } catch (error) {
+          whatsapp.failed++;
+          recordError(whatsapp, error);
+        }
+      }
+    }
+  }
+
+  const deliverySummary = { email, whatsapp };
+  await Notice.updateOne({ _id: notice._id }, { $set: { deliverySummary } });
+  return deliverySummary;
+}
+
 async function claimReminder(fee, eventKey, channel, now) {
   if (await ReminderSuppression.exists({ fee: fee._id, eventKey, channel })) return null;
   try {
@@ -494,17 +687,7 @@ async function sendOneTimeFeeReminder(settings, studentIds, channels, now, today
     if (status.balance <= 0) continue;
     for (const channel of channels) {
       if ((channel === "email" && !fee.student.email) || (channel === "whatsapp" && !fee.student.whatsappNumber)) continue;
-      const sentLogs = await ReminderLog.find({
-        fee: fee._id,
-        channel,
-        status: "sent",
-        eventKey: { $regex: `^${eventPrefix}` },
-      }).sort({ sentAt: -1 }).select("sentAt");
-      const attemptNumber = nextScheduledReminderAttempt(
-        scheduledAt,
-        sentLogs.map((log) => log.sentAt),
-        now,
-      );
+      const attemptNumber = nextScheduledReminderAttempt(scheduledAt, now);
       if (attemptNumber === null) continue;
 
       await deliverFeeReminder(fee, `${eventPrefix}${attemptNumber}`, channel, now, status.balance, settings, status.status);
@@ -608,6 +791,7 @@ async function sendImmediateFeeReminders(settings, now, requestedChannels, idemp
     await Notice.create({
       title: "Membership fee reminder",
       message: `${pending.student.name}, your outstanding membership fee balance is ₹${pending.balance} for ${pending.periods.join(", ")}. Please contact the library to arrange payment.`,
+      kind: "fee-reminder",
       audience: "student",
       student: studentId,
     });
@@ -657,10 +841,11 @@ app.get("/api/students", auth("admin"), async (req, res) => {
   res.json({ students: (await User.find({ ...query, role: "student" }).sort({ createdAt: -1 })).map(publicUser) });
 });
 app.post("/api/students", auth("admin"), async (req, res) => {
-  const { name, email, mobile, whatsappNumber, password, packageName, seatNumber, seatType, membershipStart, fatherName, address, profilePhoto, whatsappReminderOptIn } = req.body;
+  const { name, email, mobile, whatsappNumber, password, packageName, seatNumber, seatType, membershipStart, fatherName, address, profilePhoto, whatsappReminderOptIn, whatsappAnnouncementOptIn } = req.body;
   if (!name || !fatherName || !mobile || !whatsappNumber || !address || !packageName || !seatType || !membershipStart) return res.status(400).json({ error: "Name, father's name, mobile, WhatsApp, address, password, package, seat type, and joining date are required." });
   if (typeof password !== "string" || !/^[0-9]{4}$/.test(password)) return res.status(400).json({ error: "Student password must be exactly 4 digits." });
   if (whatsappReminderOptIn !== undefined && typeof whatsappReminderOptIn !== "boolean") return res.status(400).json({ error: "WhatsApp reminder consent must be true or false." });
+  if (whatsappAnnouncementOptIn !== undefined && typeof whatsappAnnouncementOptIn !== "boolean") return res.status(400).json({ error: "WhatsApp announcement consent must be true or false." });
   if (email && await User.exists({ email: email.toLowerCase() })) return res.status(409).json({ error: "An account with this email already exists." });
   if (profilePhoto && !validProfilePhoto(profilePhoto)) return res.status(400).json({ error: "Choose a JPEG, PNG, or WebP photo under 10 MB." });
   const settings = await Settings.findOne() || await Settings.create({});
@@ -680,6 +865,8 @@ app.post("/api/students", auth("admin"), async (req, res) => {
     fatherName, address, role: "student", membershipActive: true,
     whatsappReminderOptIn: whatsappReminderOptIn === true,
     whatsappReminderOptInAt: whatsappReminderOptIn === true ? new Date() : null,
+    whatsappAnnouncementOptIn: whatsappAnnouncementOptIn === true,
+    whatsappAnnouncementOptInAt: whatsappAnnouncementOptIn === true ? new Date() : null,
     passwordHash: await bcrypt.hash(password, 12),
   });
   try { await Fee.create({ student: student._id, period: monthKey(start), amount: pkg.price, dueDate: start }); }
@@ -692,11 +879,17 @@ app.patch("/api/students/:id", auth("admin"), async (req, res) => {
   if (req.body.whatsappReminderOptIn !== undefined && typeof req.body.whatsappReminderOptIn !== "boolean") {
     return res.status(400).json({ error: "WhatsApp reminder consent must be true or false." });
   }
+  if (req.body.whatsappAnnouncementOptIn !== undefined && typeof req.body.whatsappAnnouncementOptIn !== "boolean") {
+    return res.status(400).json({ error: "WhatsApp announcement consent must be true or false." });
+  }
   const wasWhatsAppOptedIn = student.whatsappReminderOptIn === true;
-  const allowed = ["name", "email", "mobile", "whatsappNumber", "whatsappReminderOptIn", "fatherName", "address", "seatNumber", "membershipStart", "membershipActive", "active", "membershipEnd"];
+  const wasWhatsAppAnnouncementOptedIn = student.whatsappAnnouncementOptIn === true;
+  const allowed = ["name", "email", "mobile", "whatsappNumber", "whatsappReminderOptIn", "whatsappAnnouncementOptIn", "fatherName", "address", "seatNumber", "membershipStart", "membershipActive", "active", "membershipEnd"];
   for (const key of allowed) if (req.body[key] !== undefined) student[key] = key === "email" ? (String(req.body[key]).trim().toLowerCase() || undefined) : req.body[key];
   if (req.body.whatsappReminderOptIn === true && !wasWhatsAppOptedIn) student.whatsappReminderOptInAt = new Date();
   if (req.body.whatsappReminderOptIn === false) student.whatsappReminderOptInAt = null;
+  if (req.body.whatsappAnnouncementOptIn === true && !wasWhatsAppAnnouncementOptedIn) student.whatsappAnnouncementOptInAt = new Date();
+  if (req.body.whatsappAnnouncementOptIn === false) student.whatsappAnnouncementOptInAt = null;
   if (req.body.profilePhoto !== undefined) {
     if (req.body.profilePhoto && !validProfilePhoto(req.body.profilePhoto)) return res.status(400).json({ error: "Choose a JPEG, PNG, or WebP photo under 10 MB." });
     student.profilePhoto = req.body.profilePhoto;
@@ -766,7 +959,7 @@ app.get("/api/dashboard", auth(), async (req, res) => {
     const fees = await Fee.find({ student: req.user._id }).sort({ dueDate: -1 });
     const detailed = await Promise.all(fees.map((fee) => feeStatus(fee, settings.gracePeriodDays)));
     const payments = await Payment.find({ student: req.user._id }).sort({ paidAt: -1 }).limit(50);
-    return res.json({ user: publicUser(req.user), fees: detailed, payments, notices: await Notice.find({ $or: [{ audience: "all" }, { student: req.user._id }] }).sort({ createdAt: -1 }).limit(10) });
+    return res.json({ user: publicUser(req.user), fees: detailed, payments, notices: await Notice.find({ $or: [{ audience: "all" }, { student: req.user._id }] }).select("-deliverySummary").sort({ createdAt: -1 }).limit(10) });
   }
   const students = await User.find({ role: "student" });
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -852,6 +1045,20 @@ app.get("/api/reminders/report", auth("admin"), async (req, res) => {
       metaErrorCode: reminder.metaErrorCode || Number(reminder.error?.match(/\(code (\d+)\)/)?.[1]) || null,
     })),
   });
+});
+app.delete("/api/reminders", auth("admin"), async (req, res, next) => {
+  try {
+    const reminders = await ReminderLog.find({ status: { $ne: "processing" } })
+      .select("_id fee eventKey channel")
+      .lean();
+    await preserveReminderSuppressions(reminders);
+    const result = reminders.length
+      ? await ReminderLog.deleteMany({ _id: { $in: reminders.map((reminder) => reminder._id) }, status: { $ne: "processing" } })
+      : { deletedCount: 0 };
+    res.json({ deleted: result.deletedCount || 0 });
+  } catch (error) {
+    next(error);
+  }
 });
 app.delete("/api/reminders/:id", auth("admin"), async (req, res) => {
   const session = await mongoose.startSession();
@@ -941,6 +1148,7 @@ app.post("/api/fees/:id/reminder", auth("admin"), async (req, res) => {
   const notice = await Notice.create({
     title: "Membership fee reminder",
     message: `${fee.student.name}, your ${fee.period} membership fee has an outstanding balance of ₹${status.balance}. Please contact the library to arrange payment.`,
+    kind: "fee-reminder",
     audience: "student",
     student: fee.student._id,
     fee: fee._id,
@@ -1017,6 +1225,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
     "libraryName", "address", "contact", "seatCapacity", "gracePeriodDays", "packages",
     "remindersEnabled", "whatsappRemindersEnabled", "emailRemindersEnabled",
     "whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "whatsappTemplateParameterFormat",
+    "whatsappAnnouncementTemplateName", "whatsappAnnouncementTemplateLanguage", "whatsappAnnouncementParameterFormat",
     "emailReminderSubject", "emailReminderBody",
   ];
   const update = {};
@@ -1033,12 +1242,27 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   for (const key of ["remindersEnabled", "whatsappRemindersEnabled", "emailRemindersEnabled"]) {
     if (update[key] !== undefined && typeof update[key] !== "boolean") return res.status(400).json({ error: "Reminder settings must be true or false." });
   }
-  for (const key of ["whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "whatsappTemplateParameterFormat", "emailReminderSubject", "emailReminderBody"]) {
+  for (const key of ["whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "whatsappTemplateParameterFormat", "whatsappAnnouncementTemplateName", "whatsappAnnouncementTemplateLanguage", "whatsappAnnouncementParameterFormat", "emailReminderSubject", "emailReminderBody"]) {
     if (update[key] !== undefined && typeof update[key] !== "string") return res.status(400).json({ error: "Reminder template fields must be text." });
   }
   if (update.whatsappTemplateName !== undefined) {
     update.whatsappTemplateName = update.whatsappTemplateName.trim();
     if (!/^[a-z0-9_]{1,512}$/.test(update.whatsappTemplateName)) return res.status(400).json({ error: "WhatsApp template name must use lowercase letters, numbers, and underscores." });
+  }
+  if (update.whatsappAnnouncementTemplateName !== undefined) {
+    update.whatsappAnnouncementTemplateName = update.whatsappAnnouncementTemplateName.trim();
+    if (update.whatsappAnnouncementTemplateName && !/^[a-z0-9_]{1,512}$/.test(update.whatsappAnnouncementTemplateName)) {
+      return res.status(400).json({ error: "WhatsApp announcement template name must use lowercase letters, numbers, and underscores." });
+    }
+  }
+  if (update.whatsappAnnouncementTemplateLanguage !== undefined) {
+    update.whatsappAnnouncementTemplateLanguage = update.whatsappAnnouncementTemplateLanguage.trim();
+    if (update.whatsappAnnouncementTemplateLanguage && !isValidWhatsAppTemplateLanguage(update.whatsappAnnouncementTemplateLanguage)) {
+      return res.status(400).json({ error: "Use the exact WhatsApp announcement template language code, such as en or en_US." });
+    }
+  }
+  if (update.whatsappAnnouncementParameterFormat !== undefined && !["positional", "named"].includes(update.whatsappAnnouncementParameterFormat)) {
+    return res.status(400).json({ error: "Choose positional or named WhatsApp announcement parameters." });
   }
   if (update.whatsappTemplateLanguage !== undefined) {
     update.whatsappTemplateLanguage = update.whatsappTemplateLanguage.trim();
@@ -1130,14 +1354,47 @@ app.delete("/api/admins/:id", auth("admin"), async (req, res) => {
   if (!admin) return res.status(404).json({ error: "Administrator not found." });
   res.json({ ok: true });
 });
-app.get("/api/notices", auth(), async (req, res) => res.json({ notices: await Notice.find(req.user.role === "admin" ? {} : { $or: [{ audience: "all" }, { student: req.user._id }] }).sort({ createdAt: -1 }) }));
-app.post("/api/notices", auth("admin"), async (req, res) => {
-  const { title, message } = req.body;
-  if (!title?.trim() || !message?.trim()) return res.status(400).json({ error: "Title and announcement are required." });
-  res.status(201).json({ notice: await Notice.create({ title: title.trim(), message: message.trim() }) });
+app.get("/api/notices", auth(), async (req, res) => {
+  const filter = req.user.role === "admin"
+    ? announcementNoticeFilter()
+    : { $or: [{ audience: "all" }, { student: req.user._id }] };
+  const notices = await Notice.find(filter).sort({ createdAt: -1 }).lean();
+  if (req.user.role !== "admin") {
+    for (const notice of notices) delete notice.deliverySummary;
+  }
+  res.json({ notices });
+});
+app.post("/api/notices", auth("admin"), async (req, res, next) => {
+  try {
+    const { title, message } = req.body;
+    if (typeof title !== "string" || typeof message !== "string" || !title.trim() || !message.trim()) {
+      return res.status(400).json({ error: "Title and announcement are required." });
+    }
+    if (title.trim().length > 120 || message.trim().length > 900) {
+      return res.status(400).json({ error: "Keep the title under 120 characters and the message under 900 characters." });
+    }
+    const createdAt = new Date();
+    const notice = await Notice.create({
+      title: title.trim(),
+      message: message.trim(),
+      kind: "announcement",
+      audience: "all",
+      createdAt,
+      expiresAt: announcementExpiresAt(createdAt),
+    });
+    const settings = await Settings.findOne() || await Settings.create({});
+    const deliverySummary = await deliverAnnouncement(notice, settings);
+    res.status(201).json({ notice, deliverySummary });
+  } catch (error) {
+    next(error);
+  }
+});
+app.delete("/api/notices", auth("admin"), async (_req, res) => {
+  const result = await Notice.deleteMany(announcementNoticeFilter());
+  res.json({ deleted: result.deletedCount || 0 });
 });
 app.delete("/api/notices/:id", auth("admin"), async (req, res) => {
-  const notice = await Notice.findByIdAndDelete(req.params.id);
+  const notice = await Notice.findOneAndDelete({ _id: req.params.id, ...announcementNoticeFilter() });
   if (!notice) return res.status(404).json({ error: "Announcement not found." });
   res.json({ ok: true });
 });
@@ -1152,9 +1409,12 @@ const port = Number(process.env.PORT || 4000);
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error("JWT_SECRET must be set to a random value of at least 32 characters.");
 await mongoose.connect(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/balaji-library");
 await Fee.init();
+await Notice.init();
 await ReminderLog.init();
 await ReminderSuppression.init();
 await ReminderLog.updateMany({ status: "processing" }, { $set: { status: "pending" } });
+await expireLegacyAnnouncements();
+await pruneExpiredHistory();
 if (!await User.exists({ role: "admin" })) {
   const email = String(process.env.INITIAL_ADMIN_EMAIL || "").trim().toLowerCase();
   const password = process.env.INITIAL_ADMIN_PASSWORD;
@@ -1181,3 +1441,7 @@ const feeReminderJob = setInterval(() => {
   sendAutomaticFeeReminders().catch((error) => console.error("Scheduled fee reminder run failed:", error));
 }, 60 * 1000);
 feeReminderJob.unref();
+const historyRetentionJob = setInterval(() => {
+  pruneExpiredHistory().catch((error) => console.error("Scheduled history retention failed:", error));
+}, 60 * 60 * 1000);
+historyRetentionJob.unref();

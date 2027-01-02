@@ -173,6 +173,8 @@ td strong { color: #34435b; font-weight: 600; }
 .feed-item { display: flex; gap: 13px; padding: 17px; }
 .feed-item > div:nth-child(2) { flex: 1; min-width: 0; }
 .notice-delete { align-self: flex-start; flex: 0 0 auto; }
+.report-action-buttons { display: flex; gap: 8px; }
+.announcement-delivery-summary { display: block; margin-top: 5px; color: #78889d !important; }
 .feed-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 36px; border-radius: 10px; color: #4670d2; background: #eef3ff; }
 .feed-item h2 { margin: 1px 0 6px; color: #35445c; font: 700 12px Manrope, sans-serif; }
 .feed-item p { margin: 0 0 7px; color: #758398; font-size: 11px; line-height: 1.6; }

@@ -22,7 +22,13 @@ services:
         sync: false
       - key: EMAILJS_TEMPLATE_ID
         sync: false
+      - key: EMAILJS_ANNOUNCEMENT_TEMPLATE_ID
+        sync: false
       - key: EMAILJS_PUBLIC_KEY
         sync: false
       - key: EMAILJS_PRIVATE_KEY
         sync: false
+      - key: META_WA_ANNOUNCEMENT_TEMPLATE_NAME
+        sync: false
+      - key: META_WA_ANNOUNCEMENT_TEMPLATE_LANGUAGE
+        value: en

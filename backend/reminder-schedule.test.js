@@ -10,21 +10,18 @@ const day = 24 * 60 * 60 * 1000;
 const start = new Date("2026-12-31T09:00:00");
 
 test("sends the first scheduled attempt on the selected date, not before", () => {
-  assert.equal(nextScheduledReminderAttempt(start, [], new Date(start.getTime() - 1)), null);
-  assert.equal(nextScheduledReminderAttempt(start, [], start), 1);
+  assert.equal(nextScheduledReminderAttempt(start, new Date(start.getTime() - 1)), null);
+  assert.equal(nextScheduledReminderAttempt(start, start), 1);
 });
 
-test("repeats every three days indefinitely until the fee is settled", () => {
-  const first = start;
-  const second = new Date(first.getTime() + 3 * day);
-  const third = new Date(second.getTime() + 3 * day);
-  const fourth = new Date(third.getTime() + 3 * day);
+test("keeps a stable three-day cadence independent of retained delivery logs", () => {
+  const second = new Date(start.getTime() + 3 * day);
+  const fourth = new Date(start.getTime() + 9 * day);
 
-  assert.equal(nextScheduledReminderAttempt(start, [first], new Date(second.getTime() - 1)), null);
-  assert.equal(nextScheduledReminderAttempt(start, [first], second), 2);
-  assert.equal(nextScheduledReminderAttempt(start, [first, second], third), 3);
-  assert.equal(nextScheduledReminderAttempt(start, [first, second, third], new Date(third.getTime() + day)), null);
-  assert.equal(nextScheduledReminderAttempt(start, [first, second, third], fourth), 4);
+  assert.equal(nextScheduledReminderAttempt(start, new Date(second.getTime() - 1)), 1);
+  assert.equal(nextScheduledReminderAttempt(start, second), 2);
+  assert.equal(nextScheduledReminderAttempt(start, new Date(start.getTime() + 6 * day)), 3);
+  assert.equal(nextScheduledReminderAttempt(start, fourth), 4);
 });
 
 test("constructs scheduled time in India Standard Time and rejects invalid values", () => {
