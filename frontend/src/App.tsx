@@ -739,8 +739,8 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
     <form className="panel settings-panel" onSubmit={saveReminders}>
       <div className="panel-heading"><div><h2>Automatic fee reminders</h2><p>Choose the first send date and time; repeat every 3 days until each fee is paid.</p></div><Clock3 size={19} className="muted-icon" /></div>
       <div className="reminder-integrations">
-        <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configuration present" : "Setup required"}</span></div>
-        <div><strong>Email (EmailJS)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configuration present" : "Setup required"}</span></div>
+        <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configured" : "Setup required"} · {settings.whatsappRemindersEnabled ? "Enabled" : "Disabled"}</span></div>
+        <div><strong>Email (EmailJS)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configured" : "Setup required"} · {settings.emailRemindersEnabled ? "Enabled" : "Disabled"}</span></div>
       </div>
       <div className="integration-test-row">
         <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
@@ -795,9 +795,9 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
         </section>
       </div>
       <div className="reminder-options">
-        <label className="reminder-option"><input type="checkbox" name="remindersEnabled" value="true" defaultChecked={settings.remindersEnabled} /><span><strong>Enable automatic reminders</strong><small>The server checks for due reminders every minute. Fees are never marked paid by a reminder.</small></span></label>
-        <label className="reminder-option"><input type="checkbox" name="whatsappRemindersEnabled" value="true" defaultChecked={settings.whatsappRemindersEnabled} /><span><strong>WhatsApp message</strong><small>Send to each student's saved WhatsApp number using an approved Meta message template.</small></span></label>
-        <label className="reminder-option"><input type="checkbox" name="emailRemindersEnabled" value="true" defaultChecked={settings.emailRemindersEnabled} /><span><strong>Email notification</strong><small>Send to each student's registered email address.</small></span></label>
+        <label className="reminder-option"><input type="checkbox" name="remindersEnabled" value="true" checked={settings.remindersEnabled} onChange={(event) => setSettings({ ...settings, remindersEnabled: event.target.checked })} /><span><strong>Enable automatic reminders</strong><small>The server checks for due reminders every minute. Fees are never marked paid by a reminder.</small></span></label>
+        <label className="reminder-option"><input type="checkbox" name="whatsappRemindersEnabled" value="true" checked={settings.whatsappRemindersEnabled} onChange={(event) => setSettings({ ...settings, whatsappRemindersEnabled: event.target.checked })} /><span><strong>WhatsApp message</strong><small>Send to each student's saved WhatsApp number using an approved Meta message template.</small></span></label>
+        <label className="reminder-option"><input type="checkbox" name="emailRemindersEnabled" value="true" checked={settings.emailRemindersEnabled} onChange={(event) => setSettings({ ...settings, emailRemindersEnabled: event.target.checked })} /><span><strong>Email notification</strong><small>Send to each student's registered email address.</small></span></label>
       </div>
       <div className="settings-submit"><span>WhatsApp delivery uses the approved Meta text; email uses the editable message above.</span><button className="btn btn-primary">Save reminder settings</button></div>
     </form>
