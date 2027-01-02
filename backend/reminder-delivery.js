@@ -17,6 +17,16 @@ const whatsappTemplateAliases = {
   libraryName: "libraryName",
   library_name: "libraryName",
 };
+const whatsappNamedParameterNames = {
+  studentName: "student_name",
+  studentId: "student_id",
+  feePeriod: "fee_period",
+  feeAmount: "fee_amount",
+  pendingAmount: "pending_amount",
+  dueAmount: "due_amount",
+  dueDate: "due_date",
+  libraryName: "library_name",
+};
 
 export function normalizeWhatsAppRecipient(value, defaultCountryCode = "91") {
   const raw = String(value || "").trim();
@@ -60,7 +70,8 @@ export function buildWhatsAppTemplateParameters(template, values, parameterForma
   }
   return matches.map(([, placeholder]) => {
     const valueKey = whatsappTemplateAliases[placeholder];
-    if (!valueKey || (parameterFormat === "named" && !/^[a-z][a-z0-9_]*$/.test(placeholder))) {
+    const parameterName = whatsappNamedParameterNames[placeholder] || placeholder;
+    if (!valueKey || (parameterFormat === "named" && !/^[a-z][a-z0-9_]*$/.test(parameterName))) {
       throw new Error(`Unsupported WhatsApp reminder placeholder: {{${placeholder}}}.`);
     }
     const value = values[valueKey];
@@ -69,7 +80,7 @@ export function buildWhatsAppTemplateParameters(template, values, parameterForma
     }
     return {
       type: "text",
-      ...(parameterFormat === "named" ? { parameter_name: placeholder } : {}),
+      ...(parameterFormat === "named" ? { parameter_name: parameterName } : {}),
       text: String(value),
     };
   });

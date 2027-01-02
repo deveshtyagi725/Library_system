@@ -40,7 +40,7 @@ test("requires active membership, an outstanding eligible fee, a saved number, a
 
 test("maps named WhatsApp template fields to current student and outstanding-fee values", () => {
   const params = buildWhatsAppTemplateParameters(
-    "Dear {{student_name}}, pending ₹{{due_amount}} by {{due_date}}.",
+    "Dear {{student_name}}, pending ₹{{due_amount}} by {{dueDate}}.",
     { name: "Asha", balance: 250, dueDate: "2 Jan 2027" },
     "named",
   );

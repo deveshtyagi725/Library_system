@@ -498,8 +498,6 @@ async function sendOneTimeFeeReminder(settings, studentIds, channels, now, today
         status: "sent",
         eventKey: { $regex: `^${eventPrefix}` },
       }).sort({ sentAt: -1 }).select("sentAt");
-      if (sentLogs.length >= 3) continue;
-
       const attemptNumber = nextScheduledReminderAttempt(
         scheduledAt,
         sentLogs.map((log) => log.sentAt),
@@ -559,7 +557,17 @@ async function sendImmediateFeeReminders(settings, now, requestedChannels, idemp
     ? await Fee.find({ student: { $in: studentIds }, dueDate: { $lt: new Date(today.getTime() + 86400000) } })
       .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive")
     : [];
-  const result = { feesWithBalance: 0, whatsappSent: 0, emailSent: 0, dashboardNotices: 0, skipped: 0, skippedNoConsent: 0, failed: 0 };
+  const result = {
+    feesWithBalance: 0,
+    whatsappSent: 0,
+    emailSent: 0,
+    dashboardNotices: 0,
+    skipped: 0,
+    skippedNoConsent: 0,
+    skippedNoWhatsAppNumber: 0,
+    skippedNoEmailAddress: 0,
+    failed: 0,
+  };
   const studentsWithBalance = new Map();
 
   for (const fee of fees) {
@@ -576,6 +584,8 @@ async function sendImmediateFeeReminders(settings, now, requestedChannels, idemp
     for (const channel of channels) {
       if ((channel === "email" && !fee.student.email) || (channel === "whatsapp" && !fee.student.whatsappNumber)) {
         result.skipped++;
+        if (channel === "email") result.skippedNoEmailAddress++;
+        else result.skippedNoWhatsAppNumber++;
         continue;
       }
       if (channel === "whatsapp" && !fee.student.whatsappReminderOptIn) {
@@ -603,8 +613,10 @@ async function sendImmediateFeeReminders(settings, now, requestedChannels, idemp
   }
   return {
     ...result,
-    whatsappConfigured: settings.whatsappRemindersEnabled && integrations.whatsappConfigured,
-    emailConfigured: settings.emailRemindersEnabled && integrations.emailConfigured,
+    whatsappConfigured: integrations.whatsappConfigured,
+    emailConfigured: integrations.emailConfigured,
+    whatsappEnabled: settings.whatsappRemindersEnabled === true,
+    emailEnabled: settings.emailRemindersEnabled === true,
   };
 }
 
@@ -643,9 +655,10 @@ app.get("/api/students", auth("admin"), async (req, res) => {
   res.json({ students: (await User.find({ ...query, role: "student" }).sort({ createdAt: -1 })).map(publicUser) });
 });
 app.post("/api/students", auth("admin"), async (req, res) => {
-  const { name, email, mobile, whatsappNumber, password, packageName, seatNumber, seatType, membershipStart, fatherName, address, profilePhoto } = req.body;
+  const { name, email, mobile, whatsappNumber, password, packageName, seatNumber, seatType, membershipStart, fatherName, address, profilePhoto, whatsappReminderOptIn } = req.body;
   if (!name || !fatherName || !mobile || !whatsappNumber || !address || !packageName || !seatType || !membershipStart) return res.status(400).json({ error: "Name, father's name, mobile, WhatsApp, address, password, package, seat type, and joining date are required." });
   if (typeof password !== "string" || !/^[0-9]{4}$/.test(password)) return res.status(400).json({ error: "Student password must be exactly 4 digits." });
+  if (whatsappReminderOptIn !== undefined && typeof whatsappReminderOptIn !== "boolean") return res.status(400).json({ error: "WhatsApp reminder consent must be true or false." });
   if (email && await User.exists({ email: email.toLowerCase() })) return res.status(409).json({ error: "An account with this email already exists." });
   if (profilePhoto && !validProfilePhoto(profilePhoto)) return res.status(400).json({ error: "Choose a JPEG, PNG, or WebP photo under 10 MB." });
   const settings = await Settings.findOne() || await Settings.create({});
@@ -663,6 +676,8 @@ app.post("/api/students", auth("admin"), async (req, res) => {
     name, email: email?.trim() ? email.trim().toLowerCase() : undefined, mobile, whatsappNumber, profilePhoto, packageName, seatType: expectedSeatType, seatNumber: seatNumber || "", monthlyFee: pkg.price,
     membershipStart: start, studentId: `BL-${Date.now().toString().slice(-7)}${crypto.randomInt(0, 10)}`,
     fatherName, address, role: "student", membershipActive: true,
+    whatsappReminderOptIn: whatsappReminderOptIn === true,
+    whatsappReminderOptInAt: whatsappReminderOptIn === true ? new Date() : null,
     passwordHash: await bcrypt.hash(password, 12),
   });
   try { await Fee.create({ student: student._id, period: monthKey(start), amount: pkg.price, dueDate: start }); }
