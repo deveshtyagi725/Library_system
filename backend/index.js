@@ -103,7 +103,7 @@ const settingSchema = new mongoose.Schema({
   whatsappTemplateParameterFormat: { type: String, enum: ["positional", "named"], default: "positional" },
   whatsappTemplateDraft: {
     type: String,
-    default: "Dear {{name}}, your monthly library membership ended on {{membershipEnd}}. Your outstanding library fee is ₹{{balance}}. Kindly clear your pending fee. If you have already paid, please ignore this message. Thank you.",
+    default: "Dear {{1}},\n\nThis is a second reminder regarding your pending library fee.\n\nYour monthly library membership ended on {{2}}.\n\nYour outstanding library fee is ₹{{3}}.\n\nKindly clear your pending fee.\n\nIf you have already paid, please ignore this message.\n\nThank you.",
   },
   emailReminderSubject: { type: String, default: "Balaji Library fee reminder · {{period}}" },
   emailReminderBody: {
@@ -409,7 +409,7 @@ async function claimReminder(fee, eventKey, channel, now) {
         },
         $setOnInsert: { fee: fee._id, eventKey, channel },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: "after" },
     );
   } catch (error) {
     if (error?.code === 11000) return null;
@@ -996,7 +996,7 @@ app.get("/api/seats", auth(), async (_req, res) => {
 app.patch("/api/seats/:number", auth("admin"), async (req, res) => {
   if (!["available", "reserved"].includes(req.body.status)) return res.status(400).json({ error: "Choose available or reserved." });
   if (await User.exists({ role: "student", seatNumber: req.params.number, membershipActive: true })) return res.status(409).json({ error: "An assigned seat cannot be changed to reserved or available." });
-  await Seat.findOneAndUpdate({ number: req.params.number }, { status: req.body.status }, { upsert: true, new: true });
+  await Seat.findOneAndUpdate({ number: req.params.number }, { status: req.body.status }, { upsert: true, returnDocument: "after" });
   res.json({ ok: true });
 });
 app.delete("/api/seats/:number", auth("admin"), async (req, res) => {
@@ -1107,7 +1107,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
       update.oneTimeReminderCompletedAt = null;
     }
   }
-  const settings = await Settings.findOneAndUpdate({}, { $set: update }, { upsert: true, new: true, runValidators: true });
+  const settings = await Settings.findOneAndUpdate({}, { $set: update }, { upsert: true, returnDocument: "after", runValidators: true });
   res.json({ settings, integrations: reminderIntegrationStatus(settings) });
 });
 app.get("/api/admins", auth("admin"), async (_req, res) => res.json({ admins: (await User.find({ role: "admin" }).select("-passwordHash")).map(publicUser) }));
@@ -1120,7 +1120,7 @@ app.post("/api/admins", auth("admin"), async (req, res) => {
 });
 app.patch("/api/admins/:id", auth("admin"), async (req, res) => {
   if (req.params.id === req.user.id && req.body.active === false) return res.status(400).json({ error: "You cannot deactivate your own account." });
-  const admin = await User.findOneAndUpdate({ _id: req.params.id, role: "admin" }, { active: Boolean(req.body.active) }, { new: true }).select("-passwordHash");
+  const admin = await User.findOneAndUpdate({ _id: req.params.id, role: "admin" }, { active: Boolean(req.body.active) }, { returnDocument: "after" }).select("-passwordHash");
   if (!admin) return res.status(404).json({ error: "Administrator not found." });
   res.json({ admin: publicUser(admin) });
 });

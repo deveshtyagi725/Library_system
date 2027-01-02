@@ -77,6 +77,23 @@ test("builds positional WhatsApp parameters in template order and rejects missin
   );
 });
 
+test("maps the approved numbered reminder template to name, membership end, and balance", () => {
+  const params = buildWhatsAppTemplateParameters(
+    "Dear {{1}}, membership ended on {{2}}, outstanding fee is {{3}}.",
+    { name: "Asha", membershipEnd: "31 Jan 2027", balance: 250 },
+    "positional",
+  );
+  assert.deepEqual(params, [
+    { type: "text", text: "Asha" },
+    { type: "text", text: "31 Jan 2027" },
+    { type: "text", text: "250" },
+  ]);
+  assert.throws(
+    () => buildWhatsAppTemplateParameters("{{1}} {{2}} {{3}}", { name: "Asha", membershipEnd: "Date", balance: 250 }, "named"),
+    /Unsupported WhatsApp reminder placeholder/,
+  );
+});
+
 test("sends a repeated named placeholder only once but preserves positional occurrences", () => {
   const template = "Dear {{student_name}}, Student Name: {{student_name}}. Balance: {{due_amount}}.";
   const values = { name: "Asha", balance: 250 };

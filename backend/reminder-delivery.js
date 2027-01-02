@@ -1,4 +1,9 @@
 const eligibleFeeStatuses = new Set(["pending", "unpaid", "partial", "overdue"]);
+const positionalTemplateAliases = {
+  "1": "name",
+  "2": "membershipEnd",
+  "3": "balance",
+};
 const whatsappTemplateAliases = {
   name: "name",
   student_name: "name",
@@ -78,7 +83,8 @@ export function buildWhatsAppTemplateParameters(template, values, parameterForma
   const parameters = [];
   const addedNamedParameters = new Set();
   for (const [, placeholder] of matches) {
-    const valueKey = whatsappTemplateAliases[placeholder];
+    const valueKey = whatsappTemplateAliases[placeholder]
+      || (parameterFormat === "positional" ? positionalTemplateAliases[placeholder] : undefined);
     const parameterName = whatsappNamedParameterNames[placeholder] || placeholder;
     if (!valueKey || (parameterFormat === "named" && !/^[a-z][a-z0-9_]*$/.test(parameterName))) {
       throw new Error(`Unsupported WhatsApp reminder placeholder: {{${placeholder}}}.`);
