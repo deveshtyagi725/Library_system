@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildWhatsAppTemplateParameters,
   isWhatsAppReminderEligible,
+  isValidWhatsAppTemplateLanguage,
   normalizeWhatsAppRecipient,
 } from "./reminder-delivery.js";
 
@@ -16,6 +17,14 @@ test("normalizes Indian mobile numbers to the Meta recipient format", () => {
 test("rejects invalid numbers instead of sending to an unintended recipient", () => {
   assert.throws(() => normalizeWhatsAppRecipient("12345"), /valid country code/);
   assert.throws(() => normalizeWhatsAppRecipient("98765432101"), /valid country code/);
+});
+
+test("accepts Meta language codes with or without a region suffix", () => {
+  assert.equal(isValidWhatsAppTemplateLanguage("en"), true);
+  assert.equal(isValidWhatsAppTemplateLanguage("en_US"), true);
+  assert.equal(isValidWhatsAppTemplateLanguage("hi"), true);
+  assert.equal(isValidWhatsAppTemplateLanguage("en_us"), false);
+  assert.equal(isValidWhatsAppTemplateLanguage("english"), false);
 });
 
 test("requires active membership, an outstanding eligible fee, a saved number, and recorded consent", () => {

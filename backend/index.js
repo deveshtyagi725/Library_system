@@ -14,6 +14,7 @@ import {
 import {
   buildWhatsAppTemplateParameters,
   isWhatsAppReminderEligible,
+  isValidWhatsAppTemplateLanguage,
   normalizeWhatsAppRecipient,
 } from "./reminder-delivery.js";
 import {
@@ -1040,7 +1041,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   }
   if (update.whatsappTemplateLanguage !== undefined) {
     update.whatsappTemplateLanguage = update.whatsappTemplateLanguage.trim();
-    if (!/^[a-z]{2,3}_[A-Z]{2}$/.test(update.whatsappTemplateLanguage)) return res.status(400).json({ error: "Use a WhatsApp template language code such as en_US." });
+    if (!isValidWhatsAppTemplateLanguage(update.whatsappTemplateLanguage)) return res.status(400).json({ error: "Use the exact WhatsApp template language code, such as en or en_US." });
   }
   if (update.whatsappTemplateParameterFormat !== undefined && !["positional", "named"].includes(update.whatsappTemplateParameterFormat)) {
     return res.status(400).json({ error: "Choose positional or named WhatsApp template parameters." });

@@ -60,6 +60,10 @@ export function isWhatsAppReminderEligible({
     && eligibleFeeStatuses.has(String(status || "").toLowerCase());
 }
 
+export function isValidWhatsAppTemplateLanguage(value) {
+  return /^(?:[a-z]{2,3}|[a-z]{2,3}_[A-Z]{2})$/.test(String(value || ""));
+}
+
 export function buildWhatsAppTemplateParameters(template, values, parameterFormat = "positional") {
   if (!["positional", "named"].includes(parameterFormat)) {
     throw new Error("Choose positional or named WhatsApp template parameters.");
