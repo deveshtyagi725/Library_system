@@ -1,4 +1,22 @@
 const eligibleFeeStatuses = new Set(["pending", "unpaid", "partial", "overdue"]);
+const whatsappTemplateAliases = {
+  name: "name",
+  student_name: "name",
+  studentName: "name",
+  studentId: "studentId",
+  student_id: "studentId",
+  period: "period",
+  fee_period: "period",
+  amount: "amount",
+  fee_amount: "amount",
+  balance: "balance",
+  pending_amount: "balance",
+  due_amount: "balance",
+  dueDate: "dueDate",
+  due_date: "dueDate",
+  libraryName: "libraryName",
+  library_name: "libraryName",
+};
 
 export function normalizeWhatsAppRecipient(value, defaultCountryCode = "91") {
   const raw = String(value || "").trim();
@@ -30,4 +48,29 @@ export function isWhatsAppReminderEligible({
     && Boolean(String(whatsappNumber || "").trim())
     && Number(balance) > 0
     && eligibleFeeStatuses.has(String(status || "").toLowerCase());
+}
+
+export function buildWhatsAppTemplateParameters(template, values, parameterFormat = "positional") {
+  if (!["positional", "named"].includes(parameterFormat)) {
+    throw new Error("Choose positional or named WhatsApp template parameters.");
+  }
+  const matches = [...String(template || "").matchAll(/\{\{([^{}]+)\}\}/g)];
+  if (!matches.length || matches.length > 10) {
+    throw new Error("A WhatsApp reminder template must contain between 1 and 10 supported placeholders.");
+  }
+  return matches.map(([, placeholder]) => {
+    const valueKey = whatsappTemplateAliases[placeholder];
+    if (!valueKey || (parameterFormat === "named" && !/^[a-z][a-z0-9_]*$/.test(placeholder))) {
+      throw new Error(`Unsupported WhatsApp reminder placeholder: {{${placeholder}}}.`);
+    }
+    const value = values[valueKey];
+    if (value === undefined || value === null || String(value).trim() === "") {
+      throw new Error(`WhatsApp reminder value for {{${placeholder}}} is missing.`);
+    }
+    return {
+      type: "text",
+      ...(parameterFormat === "named" ? { parameter_name: placeholder } : {}),
+      text: String(value),
+    };
+  });
 }

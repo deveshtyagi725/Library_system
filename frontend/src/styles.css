@@ -200,6 +200,12 @@ td strong { color: #34435b; font-weight: 600; }
 .reminder-date-row { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 12px; }
 .one-time-reminder { display: grid; flex: 1; max-width: 520px; gap: 7px; padding: 11px 12px; margin-bottom: 0; border: 1px solid #edf0f5; border-radius: 8px; color: #5e6d82; font-size: 10px; font-weight: 600; }
 .one-time-reminder input { width: 100%; height: 36px; padding: 0 10px; outline: 0; border: 1px solid #e3e8ef; border-radius: 6px; color: #3a4960; background: white; font-size: 10px; font-weight: 400; }
+.reminder-schedule-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reminder-schedule-inputs > input[type="date"] { flex: 1 1 180px; }
+.reminder-time-select { display: flex; align-items: center; gap: 3px; }
+.reminder-time-select select { height: 36px; padding: 0 7px; outline: 0; border: 1px solid #e3e8ef; border-radius: 6px; color: #3a4960; background: white; font-size: 10px; }
+.reminder-time-select select:focus { border-color: #8ba7ed; box-shadow: 0 0 0 3px #4772d414; }
+.reminder-time-select select:last-child { margin-left: 3px; }
 .one-time-reminder input:focus { border-color: #8ba7ed; box-shadow: 0 0 0 3px #4772d414; }
 .one-time-reminder small { color: #98a4b3; font-size: 9px; font-weight: 400; line-height: 1.5; }
 .reminder-now-button { flex: 0 0 auto; margin-bottom: 0; }

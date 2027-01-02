@@ -6,8 +6,16 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
-import { nextScheduledReminderAttempt } from "./reminder-schedule.js";
-import { isWhatsAppReminderEligible, normalizeWhatsAppRecipient } from "./reminder-delivery.js";
+import {
+  dateKeyInTimeZone,
+  nextScheduledReminderAttempt,
+  scheduledReminderDateTime,
+} from "./reminder-schedule.js";
+import {
+  buildWhatsAppTemplateParameters,
+  isWhatsAppReminderEligible,
+  normalizeWhatsAppRecipient,
+} from "./reminder-delivery.js";
 import {
   buildEmailJsTemplateParams,
   checkEmailJsConnection,
@@ -91,6 +99,7 @@ const settingSchema = new mongoose.Schema({
   emailRemindersEnabled: { type: Boolean, default: false },
   whatsappTemplateName: { type: String, default: () => process.env.META_WA_TEMPLATE_NAME || "balaji_library_fee_reminder" },
   whatsappTemplateLanguage: { type: String, default: () => process.env.META_WA_TEMPLATE_LANGUAGE || "en_US" },
+  whatsappTemplateParameterFormat: { type: String, enum: ["positional", "named"], default: "positional" },
   whatsappTemplateDraft: {
     type: String,
     default: "Hello {{name}}, reminder for your {{period}} Balaji Library fee of INR {{balance}}. Due date: {{dueDate}}. If you have already paid, please ignore this message.",
@@ -101,6 +110,7 @@ const settingSchema = new mongoose.Schema({
     default: "Hello {{name}},\n\nYour {{period}} Balaji Library membership fee has an outstanding balance of ₹{{balance}}. The due date is {{dueDate}}.\n\nIf you have already paid, please contact Balaji Library.",
   },
   oneTimeReminderDate: { type: String, default: "" },
+  oneTimeReminderTime: { type: String, default: "09:00" },
   oneTimeReminderKey: { type: String, default: "" },
   oneTimeReminderCompletedAt: { type: Date, default: null },
 });
@@ -300,7 +310,6 @@ function validateReminderTemplateTokens(template, requireToken = true) {
   if ((requireToken && !found.length) || found.length > 10) throw new Error("A reminder template must contain between 1 and 10 supported placeholders.");
   return found;
 }
-const templateParameterNames = (template) => validateReminderTemplateTokens(template);
 function renderReminderTemplate(template, values) {
   return template.replace(reminderTokens, (_match, token) => String(values[token] ?? ""));
 }
@@ -309,9 +318,13 @@ async function sendWhatsAppReminder(student, fee, balance, settings) {
   const countryCode = String(process.env.META_WA_DEFAULT_COUNTRY_CODE || "91").replace(/\D/g, "");
   const recipient = normalizeWhatsAppRecipient(student.whatsappNumber, countryCode);
   const values = reminderTemplateValues(student, fee, balance, settings.libraryName);
-  const parameters = templateParameterNames(settings.whatsappTemplateDraft).map((token) => ({ type: "text", text: values[token] }));
+  const parameters = buildWhatsAppTemplateParameters(
+    settings.whatsappTemplateDraft,
+    values,
+    settings.whatsappTemplateParameterFormat || "positional",
+  );
 
-  const response = await fetch(`https://graph.facebook.com/${process.env.META_WA_API_VERSION || "v23.0"}/${process.env.META_WA_PHONE_NUMBER_ID}/messages`, {
+  const response = await fetch(`https://graph.facebook.com/${process.env.META_WA_API_VERSION || "v23.0"}/${encodeURIComponent(process.env.META_WA_PHONE_NUMBER_ID)}/messages`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${process.env.META_WA_ACCESS_TOKEN}`,
@@ -465,14 +478,14 @@ async function deliverFeeReminder(fee, eventKey, channel, now, outstandingBalanc
 async function sendOneTimeFeeReminder(settings, studentIds, channels, now, today) {
   const scheduledDate = settings.oneTimeReminderDate;
   const scheduleKey = settings.oneTimeReminderKey;
-  if (!scheduledDate || !scheduleKey || scheduledDate > dateKey(today)) return;
+  if (!scheduledDate || !scheduleKey || scheduledDate > dateKeyInTimeZone(now, "Asia/Kolkata")) return;
 
   const fees = studentIds.length
     ? await Fee.find({ student: { $in: studentIds }, dueDate: { $lt: new Date(today.getTime() + 86400000) } })
       .populate("student", "name studentId email whatsappNumber whatsappReminderOptIn active membershipActive")
     : [];
   const eventPrefix = `scheduled:${scheduleKey}:attempt:`;
-  const scheduledAt = new Date(`${scheduledDate}T00:00:00`);
+  const scheduledAt = scheduledReminderDateTime(scheduledDate, settings.oneTimeReminderTime || "09:00");
   for (const fee of fees) {
     if (!fee.student?.active || !fee.student.membershipActive) continue;
     const status = await feeStatus(fee, settings.gracePeriodDays);
@@ -986,7 +999,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   const allowed = [
     "libraryName", "address", "contact", "seatCapacity", "gracePeriodDays", "packages",
     "remindersEnabled", "whatsappRemindersEnabled", "emailRemindersEnabled",
-    "whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft",
+    "whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "whatsappTemplateParameterFormat",
     "emailReminderSubject", "emailReminderBody",
   ];
   const update = {};
@@ -1003,7 +1016,7 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   for (const key of ["remindersEnabled", "whatsappRemindersEnabled", "emailRemindersEnabled"]) {
     if (update[key] !== undefined && typeof update[key] !== "boolean") return res.status(400).json({ error: "Reminder settings must be true or false." });
   }
-  for (const key of ["whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "emailReminderSubject", "emailReminderBody"]) {
+  for (const key of ["whatsappTemplateName", "whatsappTemplateLanguage", "whatsappTemplateDraft", "whatsappTemplateParameterFormat", "emailReminderSubject", "emailReminderBody"]) {
     if (update[key] !== undefined && typeof update[key] !== "string") return res.status(400).json({ error: "Reminder template fields must be text." });
   }
   if (update.whatsappTemplateName !== undefined) {
@@ -1014,10 +1027,24 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
     update.whatsappTemplateLanguage = update.whatsappTemplateLanguage.trim();
     if (!/^[a-z]{2,3}_[A-Z]{2}$/.test(update.whatsappTemplateLanguage)) return res.status(400).json({ error: "Use a WhatsApp template language code such as en_US." });
   }
+  if (update.whatsappTemplateParameterFormat !== undefined && !["positional", "named"].includes(update.whatsappTemplateParameterFormat)) {
+    return res.status(400).json({ error: "Choose positional or named WhatsApp template parameters." });
+  }
   if (update.whatsappTemplateDraft !== undefined) {
     update.whatsappTemplateDraft = update.whatsappTemplateDraft.trim();
     if (!update.whatsappTemplateDraft || update.whatsappTemplateDraft.length > 1024) return res.status(400).json({ error: "WhatsApp template draft must be between 1 and 1024 characters." });
-    try { templateParameterNames(update.whatsappTemplateDraft); }
+  }
+  if (update.whatsappTemplateDraft !== undefined || update.whatsappTemplateParameterFormat !== undefined) {
+    const currentSettings = await Settings.findOne();
+    const templateDraft = update.whatsappTemplateDraft || currentSettings?.whatsappTemplateDraft;
+    const parameterFormat = update.whatsappTemplateParameterFormat || currentSettings?.whatsappTemplateParameterFormat || "positional";
+    try {
+      buildWhatsAppTemplateParameters(
+        templateDraft,
+        { name: "Student", studentId: "ID", period: "Month", amount: "500", balance: "500", dueDate: "Date", libraryName: "Library" },
+        parameterFormat,
+      );
+    }
     catch (error) { return res.status(400).json({ error: error.message }); }
   }
   if (update.emailReminderSubject !== undefined) {
@@ -1035,13 +1062,30 @@ app.patch("/api/settings", auth("admin"), async (req, res) => {
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
-  if (req.body.oneTimeReminderDate !== undefined) {
-    const selectedDate = req.body.oneTimeReminderDate;
-    if (typeof selectedDate !== "string") return res.status(400).json({ error: "Choose a valid one-time reminder date." });
-    const currentDate = (await Settings.findOne())?.oneTimeReminderDate || "";
-    if (selectedDate !== currentDate) {
-      if (selectedDate && (!isCalendarDate(selectedDate) || selectedDate < dateKey(startOfDay(new Date())))) return res.status(400).json({ error: "Choose today or a future date for the one-time reminder." });
-      update.oneTimeReminderDate = selectedDate;
+  if (req.body.oneTimeReminderDate !== undefined || req.body.oneTimeReminderTime !== undefined) {
+    const currentSettings = await Settings.findOne();
+    const selectedDate = req.body.oneTimeReminderDate !== undefined
+      ? req.body.oneTimeReminderDate
+      : currentSettings?.oneTimeReminderDate || "";
+    const selectedTime = req.body.oneTimeReminderTime !== undefined
+      ? req.body.oneTimeReminderTime
+      : currentSettings?.oneTimeReminderTime || "09:00";
+    if (typeof selectedDate !== "string" || typeof selectedTime !== "string") return res.status(400).json({ error: "Choose a valid reminder date and time." });
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(selectedTime)) return res.status(400).json({ error: "Choose a valid reminder time." });
+    const previousDate = currentSettings?.oneTimeReminderDate || "";
+    const previousTime = currentSettings?.oneTimeReminderTime || "09:00";
+    const scheduleChanged = selectedDate !== previousDate || selectedTime !== previousTime;
+    if (selectedDate && !isCalendarDate(selectedDate)) return res.status(400).json({ error: "Choose a valid reminder date." });
+    if (selectedDate && scheduleChanged && selectedDate < dateKeyInTimeZone(new Date(), "Asia/Kolkata")) {
+      return res.status(400).json({ error: "Choose today or a future date for the reminder cycle." });
+    }
+    if (selectedDate && scheduleChanged) {
+      const scheduledAt = scheduledReminderDateTime(selectedDate, selectedTime || "09:00");
+      if (scheduledAt.getTime() < Date.now()) return res.status(400).json({ error: "Choose a future time for today's reminder cycle." });
+    }
+    if (req.body.oneTimeReminderDate !== undefined) update.oneTimeReminderDate = selectedDate;
+    if (req.body.oneTimeReminderTime !== undefined) update.oneTimeReminderTime = selectedTime;
+    if (selectedDate !== previousDate || selectedTime !== previousTime) {
       update.oneTimeReminderKey = selectedDate ? crypto.randomUUID() : "";
       update.oneTimeReminderCompletedAt = null;
     }
@@ -1118,5 +1162,5 @@ monthlyFeeJob.unref();
 sendAutomaticFeeReminders().catch((error) => console.error("Initial fee reminder run failed:", error));
 const feeReminderJob = setInterval(() => {
   sendAutomaticFeeReminders().catch((error) => console.error("Scheduled fee reminder run failed:", error));
-}, 60 * 60 * 1000);
+}, 60 * 1000);
 feeReminderJob.unref();

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isWhatsAppReminderEligible, normalizeWhatsAppRecipient } from "./reminder-delivery.js";
+import {
+  buildWhatsAppTemplateParameters,
+  isWhatsAppReminderEligible,
+  normalizeWhatsAppRecipient,
+} from "./reminder-delivery.js";
 
 test("normalizes Indian mobile numbers to the Meta recipient format", () => {
   assert.equal(normalizeWhatsAppRecipient("98765 43210"), "919876543210");
@@ -32,4 +36,28 @@ test("requires active membership, an outstanding eligible fee, a saved number, a
   assert.equal(isWhatsAppReminderEligible({ ...eligible, membershipActive: false }), false);
   assert.equal(isWhatsAppReminderEligible({ ...eligible, whatsappOptIn: false }), false);
   assert.equal(isWhatsAppReminderEligible({ ...eligible, whatsappNumber: "" }), false);
+});
+
+test("maps named WhatsApp template fields to current student and outstanding-fee values", () => {
+  const params = buildWhatsAppTemplateParameters(
+    "Dear {{student_name}}, pending ₹{{due_amount}} by {{due_date}}.",
+    { name: "Asha", balance: 250, dueDate: "2 Jan 2027" },
+    "named",
+  );
+  assert.deepEqual(params, [
+    { type: "text", parameter_name: "student_name", text: "Asha" },
+    { type: "text", parameter_name: "due_amount", text: "250" },
+    { type: "text", parameter_name: "due_date", text: "2 Jan 2027" },
+  ]);
+});
+
+test("builds positional WhatsApp parameters in template order and rejects missing values", () => {
+  assert.deepEqual(
+    buildWhatsAppTemplateParameters("{{name}} {{balance}}", { name: "Asha", balance: 250 }),
+    [{ type: "text", text: "Asha" }, { type: "text", text: "250" }],
+  );
+  assert.throws(
+    () => buildWhatsAppTemplateParameters("{{student_name}}", { name: "" }, "named"),
+    /value for {{student_name}} is missing/,
+  );
 });

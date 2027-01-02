@@ -25,8 +25,9 @@ type SettingsData = {
   libraryName: string; address: string; contact: string; seatCapacity: number; gracePeriodDays: number;
   packages: { name: string; price: number; seatType: string }[];
   remindersEnabled: boolean; whatsappRemindersEnabled: boolean; emailRemindersEnabled: boolean;
-  oneTimeReminderDate?: string;
+  oneTimeReminderDate?: string; oneTimeReminderTime?: string;
   whatsappTemplateName: string; whatsappTemplateLanguage: string; whatsappTemplateDraft: string;
+  whatsappTemplateParameterFormat: "positional" | "named";
   emailReminderSubject: string; emailReminderBody: string;
 };
 type ReminderIntegrations = { whatsappConfigured: boolean; emailConfigured: boolean };
@@ -615,7 +616,11 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
   if (error) return <div className="form-error">{error}</div>;
   if (!settings) return <div className="page-skeleton" />;
   const scheduledReminderStatus = settings.oneTimeReminderDate
-    ? `Reminder cycle starts on ${new Date(`${settings.oneTimeReminderDate}T00:00:00`).toLocaleDateString("en-IN")} and stays active until cleared.`
+    ? `Reminder cycle starts on ${new Date(`${settings.oneTimeReminderDate}T00:00:00`).toLocaleDateString("en-IN")} at ${(() => {
+      const [hourText, minute] = (settings.oneTimeReminderTime || "09:00").split(":");
+      const hour = Number(hourText);
+      return `${hour % 12 || 12}:${minute} ${hour < 12 ? "AM" : "PM"} IST`;
+    })()} and stays active until cleared.`
     : "No date-based reminder cycle is scheduled.";
   const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const data = Object.fromEntries(new FormData(e.currentTarget));
@@ -630,9 +635,11 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       whatsappRemindersEnabled: formData.has("whatsappRemindersEnabled"),
       emailRemindersEnabled: formData.has("emailRemindersEnabled"),
       oneTimeReminderDate: String(formData.get("oneTimeReminderDate") || ""),
+      oneTimeReminderTime: String(formData.get("oneTimeReminderTime") || "09:00"),
       whatsappTemplateName: String(formData.get("whatsappTemplateName") || ""),
       whatsappTemplateLanguage: String(formData.get("whatsappTemplateLanguage") || ""),
       whatsappTemplateDraft: String(formData.get("whatsappTemplateDraft") || ""),
+      whatsappTemplateParameterFormat: String(formData.get("whatsappTemplateParameterFormat") || "positional") as "positional" | "named",
       emailReminderSubject: String(formData.get("emailReminderSubject") || ""),
       emailReminderBody: String(formData.get("emailReminderBody") || ""),
     };
@@ -670,6 +677,22 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       setTestingConnections(false);
     }
   };
+  const setReminderTimePart = (part: "hour" | "minute" | "period", value: string) => {
+    const [hourText, minuteText] = (settings.oneTimeReminderTime || "09:00").split(":");
+    const hour24 = Number(hourText);
+    let hour12 = hour24 % 12 || 12;
+    let minute = minuteText;
+    let period = hour24 < 12 ? "AM" : "PM";
+    if (part === "hour") hour12 = Number(value);
+    if (part === "minute") minute = value;
+    if (part === "period") period = value;
+    const nextHour = hour12 % 12 + (period === "PM" ? 12 : 0);
+    setSettings({ ...settings, oneTimeReminderTime: `${String(nextHour).padStart(2, "0")}:${minute}` });
+  };
+  const [reminderHourText, reminderMinute] = (settings.oneTimeReminderTime || "09:00").split(":");
+  const reminderHour = Number(reminderHourText);
+  const reminderHour12 = reminderHour % 12 || 12;
+  const reminderPeriod = reminderHour < 12 ? "AM" : "PM";
   const savePackage = async (index: number, field: string, value: string) => {
     const updated = settings.packages.map((p, i) => i === index ? { ...p, [field]: field === "price" ? Number(value) : value } : p);
     setSettings({ ...settings, packages: updated });
@@ -711,7 +734,7 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       <div className="settings-submit"><span>Changing a package does not create or alter past payment records.</span><button className="btn btn-primary" onClick={() => savePackages()}>Save packages</button></div>
     </div>
     <form className="panel settings-panel" onSubmit={saveReminders}>
-      <div className="panel-heading"><div><h2>Automatic fee reminders</h2><p>Choose the first send date; repeat every 3 days, at most 3 times per unpaid fee.</p></div><Clock3 size={19} className="muted-icon" /></div>
+      <div className="panel-heading"><div><h2>Automatic fee reminders</h2><p>Choose the first send date and time; repeat every 3 days until each fee is paid.</p></div><Clock3 size={19} className="muted-icon" /></div>
       <div className="reminder-integrations">
         <div><strong>WhatsApp Business</strong><span className={integrations?.whatsappConfigured ? "integration-ready" : "integration-pending"}>{integrations?.whatsappConfigured ? "Configuration present" : "Setup required"}</span></div>
         <div><strong>Email (EmailJS)</strong><span className={integrations?.emailConfigured ? "integration-ready" : "integration-pending"}>{integrations?.emailConfigured ? "Configuration present" : "Setup required"}</span></div>
@@ -720,7 +743,7 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
         <button type="button" className="btn btn-secondary" onClick={testConnections} disabled={testingConnections}>
           <Check size={15} /> {testingConnections ? "Testing connections…" : "Test provider connections"}
         </button>
-        <small>Checks EmailJS API host reachability and whether the four settings are present; it does not validate credentials or send an email.</small>
+        <small>Checks Meta token access to the configured phone number and EmailJS API reachability without sending a message.</small>
       </div>
       {connectionChecks && <div className="integration-test-results">
         <p className={connectionChecks.whatsapp.ok ? "integration-ready" : "integration-pending"}><strong>WhatsApp:</strong> {connectionChecks.whatsapp.message}</p>
@@ -728,8 +751,23 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       </div>}
       <div className="reminder-date-row">
         <label className="one-time-reminder">Reminder cycle start date
-          <input name="oneTimeReminderDate" type="date" min={localDateInput()} value={settings.oneTimeReminderDate || ""} onChange={(event) => setSettings((current) => current ? { ...current, oneTimeReminderDate: event.target.value } : current)} />
-          <small>{scheduledReminderStatus} The automatic cycle sends every 3 days, up to 3 times per due unpaid/partial fee, and stops when paid. “Send reminder now” is separate from the date, cycle, and automatic switch: every click sends again immediately and creates a student dashboard notice, using saved enabled channels.</small>
+          <div className="reminder-schedule-inputs">
+            <input name="oneTimeReminderDate" type="date" min={localDateInput()} value={settings.oneTimeReminderDate || ""} onChange={(event) => setSettings((current) => current ? { ...current, oneTimeReminderDate: event.target.value } : current)} />
+            <div className="reminder-time-select">
+              <select aria-label="Reminder hour" value={reminderHour12} onChange={(event) => setReminderTimePart("hour", event.target.value)}>
+                {Array.from({ length: 12 }, (_, index) => index + 1).map((hour) => <option key={hour} value={hour}>{hour}</option>)}
+              </select>
+              <span>:</span>
+              <select aria-label="Reminder minute" value={reminderMinute} onChange={(event) => setReminderTimePart("minute", event.target.value)}>
+                {Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0")).map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+              </select>
+              <select aria-label="AM or PM" value={reminderPeriod} onChange={(event) => setReminderTimePart("period", event.target.value)}>
+                <option>AM</option><option>PM</option>
+              </select>
+            </div>
+            <input type="hidden" name="oneTimeReminderTime" value={settings.oneTimeReminderTime || "09:00"} />
+          </div>
+          <small>{scheduledReminderStatus} The automatic cycle sends every 3 days to active students with an unpaid/partially paid fee, and stops for each fee when paid. Time is India Standard Time. “Send reminder now” sends immediately, independently of this schedule.</small>
         </label>
         <button type="button" className="btn btn-secondary reminder-now-button" onClick={sendReminderNow} disabled={sendingNow}>
           <Send size={14} /> {sendingNow ? "Sending…" : "Send reminder now"}
@@ -738,22 +776,23 @@ function SettingsPage({ refresh, notify }: { refresh: number; notify: (s: string
       <div className="reminder-template-grid">
         <section className="reminder-template">
           <h3>WhatsApp Business template</h3>
-          <p>Draft text must match your approved Meta template. Placeholders are sent in the order shown; Meta template {"{{1}}"}, {"{{2}}"}, etc. must use that same order.</p>
+          <p>Use the exact parameter format selected below from your approved Meta template. Positional values must follow the template's variable order; named values are matched by name.</p>
           <label>Approved template name<input name="whatsappTemplateName" defaultValue={settings.whatsappTemplateName} required maxLength={512} pattern="[a-z0-9_]+" /></label>
           <label>Template language<input name="whatsappTemplateLanguage" defaultValue={settings.whatsappTemplateLanguage} required pattern="[a-z]{2,3}_[A-Z]{2}" placeholder="en_US" /></label>
+          <label>Template parameter format<select name="whatsappTemplateParameterFormat" defaultValue={settings.whatsappTemplateParameterFormat || "positional"}><option value="positional">Positional ({"{{1}}"}, {"{{2}}"}…)</option><option value="named">Named ({"{{student_name}}"}, {"{{due_amount}}"}…)</option></select></label>
           <label>Template draft<textarea name="whatsappTemplateDraft" defaultValue={settings.whatsappTemplateDraft} required maxLength={1024} rows={5} /></label>
-          <small>Available placeholders: {"{{name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{dueDate}}"}, {"{{libraryName}}"}.</small>
+          <small>Available values include {"{{name}}"}, {"{{student_name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{due_amount}}"}, {"{{dueDate}}"}, {"{{due_date}}"}, and {"{{libraryName}}"}.</small>
         </section>
         <section className="reminder-template">
           <h3>Email message template</h3>
           <p>Email subject and message below are sent as edited. Newlines in the message are preserved.</p>
           <label>Email subject<input name="emailReminderSubject" defaultValue={settings.emailReminderSubject} required maxLength={200} /></label>
           <label>Email message<textarea name="emailReminderBody" defaultValue={settings.emailReminderBody} required maxLength={5000} rows={7} /></label>
-          <small>Use the same placeholders as the WhatsApp draft.</small>
+          <small>Supported email placeholders: {"{{name}}"}, {"{{studentId}}"}, {"{{period}}"}, {"{{amount}}"}, {"{{balance}}"}, {"{{dueDate}}"}, and {"{{libraryName}}"}.</small>
         </section>
       </div>
       <div className="reminder-options">
-        <label className="reminder-option"><input type="checkbox" name="remindersEnabled" value="true" defaultChecked={settings.remindersEnabled} /><span><strong>Enable automatic reminders</strong><small>The server checks for due reminders hourly. Fees are never marked paid by a reminder.</small></span></label>
+        <label className="reminder-option"><input type="checkbox" name="remindersEnabled" value="true" defaultChecked={settings.remindersEnabled} /><span><strong>Enable automatic reminders</strong><small>The server checks for due reminders every minute. Fees are never marked paid by a reminder.</small></span></label>
         <label className="reminder-option"><input type="checkbox" name="whatsappRemindersEnabled" value="true" defaultChecked={settings.whatsappRemindersEnabled} /><span><strong>WhatsApp message</strong><small>Send to each student's saved WhatsApp number using an approved Meta message template.</small></span></label>
         <label className="reminder-option"><input type="checkbox" name="emailRemindersEnabled" value="true" defaultChecked={settings.emailRemindersEnabled} /><span><strong>Email notification</strong><small>Send to each student's registered email address.</small></span></label>
       </div>
